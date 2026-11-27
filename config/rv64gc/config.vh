@@ -29,6 +29,7 @@ localparam logic ZIFENCEI_SUPPORTED = 1; // Instruction-Fetch fence
 localparam logic ZICSR_SUPPORTED    = 1; // CSR Instructions
 localparam logic ZICCLSM_SUPPORTED  = 1; // Misaligned loads/stores
 localparam logic ZICOND_SUPPORTED   = 1; // Integer conditional operations
+localparam logic XQMAC8_SUPPORTED   = 0; // custom-0 xqmac8 / xrequant (course project extension)
 
 // Multiplication & division extensions
 // M implies (and in the configuration file requires) Zmmul

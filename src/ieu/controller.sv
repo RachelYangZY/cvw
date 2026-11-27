@@ -233,6 +233,12 @@ module controller import cvw::*; #(parameter cvw_t P) (
     assign IWValidFunct3D = 1'b1;
   end
 
+  // Course project extension: custom-0 opcode (0x0b), funct7 = 0x2b, funct3 = 0 (xqmac8) or 1 (xrequant).
+  // Stage 1 is decode only: both are decoded as R-type ALU operations, so funct3 0 behaves as add and funct3 1 as sll.
+  // The real datapaths replace this in later stages. Any other funct3 or funct7 stays an illegal instruction.
+  logic XCustomFunctD;
+  assign XCustomFunctD = P.XQMAC8_SUPPORTED & (Funct7D == 7'b0101011) & (Funct3D[2:1] == 2'b00);
+
   // Main Instruction Decoder
   /* verilator lint_off CASEINCOMPLETE */
   always_comb begin
@@ -251,6 +257,8 @@ module controller import cvw::*; #(parameter cvw_t P) (
                   end else if (CMOFunctD) begin // exclusion-tag: cmo-decode
                       ControlsD = `CTRLW'b0_101_01_00_000_0_0_0_0_0_0_0_0_0_00_1_0; // CMO Instruction
                   end
+      7'b0001011: if (XCustomFunctD)
+                      ControlsD = `CTRLW'b1_000_00_00_000_0_1_0_0_0_0_0_0_0_00_0_0; // custom-0 xqmac8 / xrequant (Stage 1 stub: R-type ALU op)
       7'b0010011: if (IFunctD)
                       ControlsD = `CTRLW'b1_000_01_00_000_0_1_0_0_0_0_0_0_0_00_0_0; // I-type ALU
       7'b0010111:     ControlsD = `CTRLW'b1_100_11_00_000_0_0_0_0_0_0_0_0_0_00_0_0; // auipc

@@ -24,6 +24,7 @@ module mdu import cvw::*; #(parameter cvw_t P) (
   input  logic [2:0]        Funct3E, Funct3M,               // type of MDU operation
   input  logic              IntDivE, W64E,                  // Integer division/remainder, and W-type instructions
   input  logic              MDUActiveE,                     // Mul/Div instruction being executed
+  input  logic              XReqE,                          // xrequant instruction being executed (course project extension)
   output logic [P.XLEN-1:0] MDUResultW,                     // multiply/divide result
   output logic              DivBusyE                        // busy signal to stall pipeline in Execute stage
 );
@@ -31,7 +32,8 @@ module mdu import cvw::*; #(parameter cvw_t P) (
   logic [P.XLEN*2-1:0]      ProdM;                          // double-width product from mul
   logic [P.XLEN-1:0]        QuotM, RemM;                    // quotient and remainder from divider
   logic [P.XLEN-1:0]        PrelimResultM;                  // selected result before W truncation
-  logic [P.XLEN-1:0]        MDUResultM;                     // result after W truncation
+  logic [P.XLEN-1:0]        MDUBaseResultM;                 // mul/div result after W truncation
+  logic [P.XLEN-1:0]        MDUResultM;                     // result written back (mul/div, or xrequant)
   logic                     W64M;                           // W-type instruction
 
   // Multiplier
@@ -67,9 +69,22 @@ module mdu import cvw::*; #(parameter cvw_t P) (
   // Handle sign extension for W-type instructions
   flopenrc #(1) W64MReg(clk, reset, FlushM, ~StallM, W64E, W64M);
   if (P.XLEN == 64) begin : resmux // RV64 has W-type instructions
-    assign MDUResultM = W64M ? {{32{PrelimResultM[31]}}, PrelimResultM[31:0]} : PrelimResultM;
+    assign MDUBaseResultM = W64M ? {{32{PrelimResultM[31]}}, PrelimResultM[31:0]} : PrelimResultM;
   end else begin : resmux // RV32 has no W-type instructions
-    assign MDUResultM = PrelimResultM;
+    assign MDUBaseResultM = PrelimResultM;
+  end
+
+  // Course project extension: xrequant is executed like mul. Execute: left shift and 32x32 multiply;
+  // Memory: rounding, shift, zero point, saturation. The result takes the place of the mul/div result,
+  // so dependents are stalled by the same MDUStallD logic as for mul.
+  if (P.XQMAC8_SUPPORTED && P.XLEN == 64) begin : xreq
+    logic              XReqM;
+    logic [P.XLEN-1:0] XReqResultM;
+    flopenrc #(1) XReqMReg(clk, reset, FlushM, ~StallM, XReqE, XReqM);
+    xrequant #(P.XLEN) xrequant(.clk, .reset, .StallM, .FlushM, .ForwardedSrcAE, .ForwardedSrcBE, .ResultM(XReqResultM));
+    assign MDUResultM = XReqM ? XReqResultM : MDUBaseResultM;
+  end else begin : noxreq
+    assign MDUResultM = MDUBaseResultM;
   end
 
   // Writeback stage pipeline register

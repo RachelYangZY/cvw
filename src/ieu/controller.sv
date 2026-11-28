@@ -56,6 +56,7 @@ module controller import cvw::*; #(parameter cvw_t P) (
   output logic        BMUActiveE,              // Bit manipulation instruction being executed
   output logic [1:0]  CZeroE,                  // {czero.nez, czero.eqz} instructions active
   output logic        MDUActiveE,              // Mul/Div instruction being executed
+  output logic        XReqE,                   // xrequant instruction in Execute (handled in the MDU, like mul)
   output logic [3:0]  CMOpM,                   // 1: cbo.inval; 2: cbo.clean; 4: cbo.flush; 8: cbo.zero
   output logic        IFUPrefetchE,            // instruction prefetch
   output logic        LSUPrefetchM,            // data prefetch
@@ -240,8 +241,11 @@ module controller import cvw::*; #(parameter cvw_t P) (
   logic XCustomFunctD;
   assign XCustomFunctD = P.XQMAC8_SUPPORTED & (Funct7D == 7'b0101011) & (Funct3D[2:1] == 2'b00);
   // Stage 2: xqmac8 (funct3 = 0) is an ALU-class operation whose result comes from the xqmac8 unit in Execute.
-  logic XQMac8D;
+  logic XQMac8D, XReqD;
   assign XQMac8D = XCustomFunctD & (InstrD[6:0] == 7'b0001011) & (Funct3D == 3'b000);
+  // Stage 3: xrequant (funct3 = 1) is a multiply-class operation: it is controlled like mul (result from the
+  // MDU in Writeback, dependents stalled), and the MDU finishes it in the Memory stage.
+  assign XReqD   = XCustomFunctD & (InstrD[6:0] == 7'b0001011) & (Funct3D == 3'b001);
 
   // Main Instruction Decoder
   /* verilator lint_off CASEINCOMPLETE */
@@ -262,7 +266,8 @@ module controller import cvw::*; #(parameter cvw_t P) (
                       ControlsD = `CTRLW'b0_101_01_00_000_0_0_0_0_0_0_0_0_0_00_1_0; // CMO Instruction
                   end
       7'b0001011: if (XCustomFunctD)
-                      ControlsD = `CTRLW'b1_000_00_00_000_0_1_0_0_0_0_0_0_0_00_0_0; // custom-0 xqmac8 / xrequant (Stage 1 stub: R-type ALU op)
+                      ControlsD = XReqD ? `CTRLW'b1_000_00_00_011_0_0_0_0_0_0_0_0_1_00_0_0  // custom-0 xrequant: like mul (ResultSrc = MDU, MDU = 1)
+                                        : `CTRLW'b1_000_00_00_000_0_1_0_0_0_0_0_0_0_00_0_0; // custom-0 xqmac8: R-type ALU op
       7'b0010011: if (IFunctD)
                       ControlsD = `CTRLW'b1_000_01_00_000_0_1_0_0_0_0_0_0_0_00_0_0; // I-type ALU
       7'b0010111:     ControlsD = `CTRLW'b1_100_11_00_000_0_0_0_0_0_0_0_0_0_00_0_0; // auipc
@@ -429,9 +434,9 @@ module controller import cvw::*; #(parameter cvw_t P) (
   flopenrc #(1)  controlregD(clk, reset, FlushD, ~StallD, 1'b1, InstrValidD);
 
   // Execute stage pipeline control register and logic
-  flopenrc #(46) controlregE(clk, reset, FlushE, ~StallE,
-                             {XQMac8D, ALUSelectD, RegWriteD, ResultSrcD, MemRWD, JumpD, BranchD, ALUSrcAD, ALUSrcBD, ALUResultSrcD, CSRReadD, CSRWriteD, PrivilegedD, Funct3D, Funct7D, W64D, BUW64D, SubArithD, MDUD, AtomicD, InvalidateICacheD, FlushDCacheD, FenceD, CMOpD, IFUPrefetchD, LSUPrefetchD, CZeroD, InstrValidD},
-                             {XQMac8E, ALUSelectE, IEURegWriteE, ResultSrcE, MemRWE, JumpE, BranchE, ALUSrcAE, ALUSrcBE, ALUResultSrcE, CSRReadE, CSRWriteE, PrivilegedE, Funct3E, Funct7E, W64E, UW64E, SubArithE, MDUE, AtomicE, InvalidateICacheE, FlushDCacheE, FenceE, CMOpE, IFUPrefetchE, LSUPrefetchE, CZeroE, InstrValidE});
+  flopenrc #(47) controlregE(clk, reset, FlushE, ~StallE,
+                             {XReqD, XQMac8D, ALUSelectD, RegWriteD, ResultSrcD, MemRWD, JumpD, BranchD, ALUSrcAD, ALUSrcBD, ALUResultSrcD, CSRReadD, CSRWriteD, PrivilegedD, Funct3D, Funct7D, W64D, BUW64D, SubArithD, MDUD, AtomicD, InvalidateICacheD, FlushDCacheD, FenceD, CMOpD, IFUPrefetchD, LSUPrefetchD, CZeroD, InstrValidD},
+                             {XReqE, XQMac8E, ALUSelectE, IEURegWriteE, ResultSrcE, MemRWE, JumpE, BranchE, ALUSrcAE, ALUSrcBE, ALUResultSrcE, CSRReadE, CSRWriteE, PrivilegedE, Funct3E, Funct7E, W64E, UW64E, SubArithE, MDUE, AtomicE, InvalidateICacheE, FlushDCacheE, FenceE, CMOpE, IFUPrefetchE, LSUPrefetchE, CZeroE, InstrValidE});
   flopenrc #(5)  Rs1EReg(clk, reset, FlushE, ~StallE, Rs1D, Rs1E);
   flopenrc #(5)  Rs2EReg(clk, reset, FlushE, ~StallE, Rs2D, Rs2E);
   flopenrc #(5)  RdEReg(clk, reset, FlushE, ~StallE, RdD, RdE);

@@ -71,6 +71,7 @@ module wallypipelinedcore import cvw::*; #(parameter cvw_t P) (
   logic                          StoreStallD;
   logic                          SquashSCW;
   logic                          MDUActiveE;                      // Mul/Div instruction being executed
+  logic                          XReqE;                           // xrequant instruction being executed (course project extension)
   logic                          ENVCFG_ADUE;                     // HPTW A/D Update enable
   logic                          ENVCFG_PBMTE;                    // Page-based memory type enable
   logic [3:0]                    ENVCFG_CBE;                      // Cache Block operation enables
@@ -191,7 +192,7 @@ module wallypipelinedcore import cvw::*; #(parameter cvw_t P) (
     .InstrD, .STATUS_FS, .ENVCFG_CBE, .IllegalIEUFPUInstrD, .IllegalBaseInstrD,
     // Execute Stage interface
     .PCE, .PCLinkE, .FWriteIntE, .FCvtIntE, .IEUAdrE, .IntDivE, .W64E,
-    .Funct3E, .ForwardedSrcAE, .ForwardedSrcBE, .MDUActiveE, .CMOpM, .IFUPrefetchE, .LSUPrefetchM,
+    .Funct3E, .ForwardedSrcAE, .ForwardedSrcBE, .MDUActiveE, .XReqE, .CMOpM, .IFUPrefetchE, .LSUPrefetchM,
     // Memory stage interface
     .SquashSCW,  // from LSU
     .MemRWE,     // read/write control goes to LSU
@@ -311,7 +312,7 @@ module wallypipelinedcore import cvw::*; #(parameter cvw_t P) (
   if (P.ZMMUL_SUPPORTED) begin : mdu
     mdu #(P) mdu(.clk, .reset, .StallM, .StallW, .FlushE, .FlushM, .FlushW,
       .ForwardedSrcAE, .ForwardedSrcBE,
-      .Funct3E, .Funct3M, .IntDivE, .W64E, .MDUActiveE,
+      .Funct3E, .Funct3M, .IntDivE, .W64E, .MDUActiveE, .XReqE,
       .MDUResultW, .DivBusyE);
   end else begin // no M instructions supported
     assign MDUResultW = '0;

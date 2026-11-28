@@ -75,6 +75,7 @@ module ieu import cvw::*; #(parameter cvw_t P) (
   logic       ALUSrcAE, ALUSrcBE;                             // ALU source operands
   logic [2:0] ResultSrcW;                                     // Selects result in Writeback stage
   logic       ALUResultSrcE;                                  // Selects ALU result to pass on to Memory stage
+  logic       XQMac8E;                                        // xqmac8 instruction in Execute
   logic [2:0] ALUSelectE;                                     // ALU select mux signal
   logic       FWriteIntM;                                     // FPU writing to integer register file
   logic       IntDivW;                                        // Integer divide instruction
@@ -100,7 +101,7 @@ module ieu import cvw::*; #(parameter cvw_t P) (
     .IllegalIEUFPUInstrD, .IllegalBaseInstrD,
     .StructuralStallD, .LoadStallD, .StoreStallD, .Rs1D, .Rs2D, .Rs2E,
     .StallE, .FlushE, .FlagsE, .FWriteIntE,
-    .PCSrcE, .ALUSrcAE, .ALUSrcBE, .ALUResultSrcE, .ALUSelectE,
+    .PCSrcE, .ALUSrcAE, .ALUSrcBE, .ALUResultSrcE, .XQMac8E, .ALUSelectE,
     .Funct3E, .Funct7E, .IntDivE, .W64E, .UW64E, .SubArithE, .BranchD, .BranchE, .JumpD, .JumpE,
     .BranchSignedE, .BSelectE, .ZBBSelectE, .BALUControlE, .BMUActiveE, .CZeroE, .MDUActiveE,
     .FCvtIntE, .ForwardAE, .ForwardBE, .CMOpM, .IFUPrefetchE, .LSUPrefetchM,
@@ -111,7 +112,7 @@ module ieu import cvw::*; #(parameter cvw_t P) (
 
   datapath #(P) dp(
     .clk, .reset, .ImmSrcD, .InstrD, .Rs1D, .Rs2D, .Rs2E, .StallE, .FlushE, .ForwardAE, .ForwardBE, .W64E, .UW64E, .SubArithE,
-    .Funct3E, .Funct7E, .ALUSrcAE, .ALUSrcBE, .ALUResultSrcE, .ALUSelectE, .JumpE, .BranchSignedE,
+    .Funct3E, .Funct7E, .ALUSrcAE, .ALUSrcBE, .ALUResultSrcE, .XQMac8E, .ALUSelectE, .JumpE, .BranchSignedE,
     .PCE, .PCLinkE, .FlagsE, .IEUAdrE, .ForwardedSrcAE, .ForwardedSrcBE, .BSelectE, .ZBBSelectE, .BALUControlE, .BMUActiveE, .CZeroE,
     .StallM, .FlushM, .FWriteIntM, .FIntResM, .SrcAM, .WriteDataM, .FCvtIntW,
     .StallW, .FlushW, .RegWriteW, .IntDivW, .SquashSCW, .ResultSrcW, .ReadDataW, .FCvtIntResW,

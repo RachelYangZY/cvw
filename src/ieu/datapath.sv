@@ -33,6 +33,7 @@ module datapath import cvw::*; #(parameter cvw_t P) (
   input  logic              SubArithE,               // Subtraction or arithmetic shift
   input  logic              ALUSrcAE, ALUSrcBE,      // ALU operands
   input  logic              ALUResultSrcE,           // Selects result to pass on to Memory stage
+  input  logic              XQMac8E,                 // xqmac8 instruction in Execute (selects xqmac8 unit result)
   input  logic [2:0]        ALUSelectE,              // ALU mux select signal
   input  logic              JumpE,                   // Jump (jal or jalr) instruction
   input  logic              BranchSignedE,           // Branch comparison operands are signed (if it's a branch)
@@ -71,6 +72,7 @@ module datapath import cvw::*; #(parameter cvw_t P) (
   logic [P.XLEN-1:0] ImmExtE;                        // Extended immediate in Execute stage
   logic [P.XLEN-1:0] SrcAE, SrcBE;                   // ALU operands
   logic [P.XLEN-1:0] ALUResultE, AltResultE, IEUResultE; // ALU result, Alternative result (ImmExtE or PC+4), result of execution stage
+  logic [P.XLEN-1:0] IEUBaseResultE;                 // Execute result before the xqmac8 unit is considered
   logic [P.XLEN-1:0] IEUAdrRawE;                     // ALU sum before clearing bit 0 of a jump target
   // Memory stage signals
   logic [P.XLEN-1:0] IEUResultM;                     // Result from execution stage
@@ -101,7 +103,17 @@ module datapath import cvw::*; #(parameter cvw_t P) (
   // always even, so masking on JumpE alone is sufficient and leaves load/store addresses untouched.
   assign IEUAdrE = {IEUAdrRawE[P.XLEN-1:1], IEUAdrRawE[0] & ~JumpE};
   mux2  #(P.XLEN)  altresultmux(ImmExtE, PCLinkE, JumpE, AltResultE);
-  mux2  #(P.XLEN)  ieuresultmux(ALUResultE, AltResultE, ALUResultSrcE, IEUResultE);
+  mux2  #(P.XLEN)  ieuresultmux(ALUResultE, AltResultE, ALUResultSrcE, IEUBaseResultE);
+
+  // Course project extension: xqmac8 is an ALU-class operation. It reads the forwarded operands and
+  // its result joins the Execute-stage result, so it forwards from M and W like any ALU result.
+  if (P.XQMAC8_SUPPORTED) begin : xqmac8gen
+    logic [P.XLEN-1:0] XQMac8ResultE;
+    xqmac8 #(P.XLEN) xqmac8unit(ForwardedSrcAE, ForwardedSrcBE, XQMac8ResultE);
+    mux2  #(P.XLEN)  xqmac8mux(IEUBaseResultE, XQMac8ResultE, XQMac8E, IEUResultE);
+  end else begin : noxqmac8
+    assign IEUResultE = IEUBaseResultE;
+  end
 
   // Memory stage pipeline register
   flopenrc #(P.XLEN) SrcAMReg(clk, reset, FlushM, ~StallM, SrcAE, SrcAM);

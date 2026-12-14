@@ -30,6 +30,7 @@ localparam logic ZICSR_SUPPORTED    = 0; // CSR Instructions
 localparam logic ZICCLSM_SUPPORTED  = 0; // Misaligned loads/stores
 localparam logic ZICOND_SUPPORTED   = 0; // Integer conditional operations
 localparam logic XQMAC8_SUPPORTED   = 0; // custom-0 xqmac8 / xrequant (course project extension)
+localparam logic LDPI_SUPPORTED     = 0; // custom-1 ldpi pre-increment load (course project extension)
 
 // Multiplication & division extensions
 // M implies (and in the configuration file requires) Zmmul

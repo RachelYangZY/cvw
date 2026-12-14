@@ -54,6 +54,8 @@ module datapath import cvw::*; #(parameter cvw_t P) (
   // Writeback stage signals
   input  logic              StallW, FlushW,          // Stall, flush Writeback stage
   input  logic              RegWriteW, IntDivW,      // Write register file, integer divide instruction
+  input  logic              PtrWriteW,               // ldpi: also write the updated pointer (second write port)
+  input  logic [4:0]        PtrRegW,                 // register receiving the updated pointer
   input  logic              SquashSCW,               // Squash a store conditional when a conflict arose
   input  logic [2:0]        ResultSrcW,              // Select source of result to write back to register file
   input  logic [P.XLEN-1:0] FCvtIntResW,             // FPU convert fp to integer result
@@ -85,7 +87,9 @@ module datapath import cvw::*; #(parameter cvw_t P) (
   logic [P.XLEN-1:0] MulDivResultW;                  // Multiply always comes from MDU.  Divide could come from MDU or FPU (when using fdivsqrt for integer division)
 
   // Decode stage
-  regfile #(P.XLEN, P.E_SUPPORTED, P.LATCH_BASED_REGISTERFILE) regf(clk, reset, RegWriteW, Rs1D, Rs2D, RdW, ResultW, R1D, R2D);
+  // ldpi: the load address (= rs1 + imm) is IFResultW; it is written back to rs1 through write port 4
+  regfile #(P.XLEN, P.E_SUPPORTED, P.LATCH_BASED_REGISTERFILE) regf(clk, reset, RegWriteW, Rs1D, Rs2D, RdW, ResultW,
+                                                                    PtrWriteW & P.LDPI_SUPPORTED & (PtrRegW != 5'b0), PtrRegW, IFResultW, R1D, R2D);
   extend #(P)        ext(.InstrD(InstrD[31:7]), .ImmSrcD, .ImmExtD);
 
   // Execute stage pipeline register and logic

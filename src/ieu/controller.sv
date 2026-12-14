@@ -75,6 +75,8 @@ module controller import cvw::*; #(parameter cvw_t P) (
   input  logic        StallW, FlushW,          // Stall, flush Writeback stage
   output logic        RegWriteW, IntDivW,      // Instruction writes a register, is an integer divide
   output logic [2:0]  ResultSrcW,              // Select source of result to write back to register file
+  output logic        PtrWriteW,               // ldpi in Writeback: write the updated pointer through the second write port
+  output logic [4:0]  PtrRegW,                 // Pointer register (rs1) of that ldpi
   // Stall during CSRs
   output logic        CSRWriteFenceM,          // CSR write or fence instruction; needs to flush the following instructions
   output logic [4:0]  RdE, RdM,                // Pipelined destination registers
@@ -247,6 +249,15 @@ module controller import cvw::*; #(parameter cvw_t P) (
   // MDU in Writeback, dependents stalled), and the MDU finishes it in the Memory stage.
   assign XReqD   = XCustomFunctD & (InstrD[6:0] == 7'b0001011) & (Funct3D == 3'b001);
 
+  // Course project extension: ldpi rd, imm(rs1) (custom-1 opcode 0x2b, I-type, funct3 = 3):
+  //   rs1 = rs1 + imm; rd = mem64[rs1]   (pre-increment: the load address is the new pointer value)
+  // It is decoded exactly like ld. The ALU address sum (rs1 + imm) is also the new value of rs1, which
+  // travels with the load to Writeback and is written through a second register file write port.
+  // rd == rs1 and rd == x0 are reserved (undefined result in hardware).
+  logic LdPiD, LdPiE, LdPiM, LdPiW;            // ldpi instruction in each stage
+  logic [4:0] Rs1M, Rs1W;                      // pointer register, pipelined to Writeback
+  assign LdPiD = P.LDPI_SUPPORTED & (OpD == 7'b0101011) & (Funct3D == 3'b011);
+
   // Main Instruction Decoder
   /* verilator lint_off CASEINCOMPLETE */
   always_comb begin
@@ -255,6 +266,8 @@ module controller import cvw::*; #(parameter cvw_t P) (
     // RegWrite_ImmSrc_ALUSrc(A_B)_MemRW_ResultSrc_Branch_ALUOp_Jump_ALUResultSrc_BaseW64_CSRRead_Privileged_Fence_MDU_Atomic_CMO_Illegal
       7'b0000011: if (LFunctD)
                       ControlsD = `CTRLW'b1_000_01_10_001_0_0_0_0_0_0_0_0_0_00_0_0; // loads
+      7'b0101011: if (LdPiD)
+                      ControlsD = `CTRLW'b1_000_01_10_001_0_0_0_0_0_0_0_0_0_00_0_0; // custom-1 ldpi: a load that also updates rs1
       7'b0000111: if (FLSFunctD)
                       ControlsD = `CTRLW'b0_000_01_10_001_0_0_0_0_0_0_0_0_0_00_0_1; // flw - only legal if FP supported
       7'b0001111: if (FenceFunctD) begin
@@ -434,9 +447,9 @@ module controller import cvw::*; #(parameter cvw_t P) (
   flopenrc #(1)  controlregD(clk, reset, FlushD, ~StallD, 1'b1, InstrValidD);
 
   // Execute stage pipeline control register and logic
-  flopenrc #(47) controlregE(clk, reset, FlushE, ~StallE,
-                             {XReqD, XQMac8D, ALUSelectD, RegWriteD, ResultSrcD, MemRWD, JumpD, BranchD, ALUSrcAD, ALUSrcBD, ALUResultSrcD, CSRReadD, CSRWriteD, PrivilegedD, Funct3D, Funct7D, W64D, BUW64D, SubArithD, MDUD, AtomicD, InvalidateICacheD, FlushDCacheD, FenceD, CMOpD, IFUPrefetchD, LSUPrefetchD, CZeroD, InstrValidD},
-                             {XReqE, XQMac8E, ALUSelectE, IEURegWriteE, ResultSrcE, MemRWE, JumpE, BranchE, ALUSrcAE, ALUSrcBE, ALUResultSrcE, CSRReadE, CSRWriteE, PrivilegedE, Funct3E, Funct7E, W64E, UW64E, SubArithE, MDUE, AtomicE, InvalidateICacheE, FlushDCacheE, FenceE, CMOpE, IFUPrefetchE, LSUPrefetchE, CZeroE, InstrValidE});
+  flopenrc #(48) controlregE(clk, reset, FlushE, ~StallE,
+                             {LdPiD, XReqD, XQMac8D, ALUSelectD, RegWriteD, ResultSrcD, MemRWD, JumpD, BranchD, ALUSrcAD, ALUSrcBD, ALUResultSrcD, CSRReadD, CSRWriteD, PrivilegedD, Funct3D, Funct7D, W64D, BUW64D, SubArithD, MDUD, AtomicD, InvalidateICacheD, FlushDCacheD, FenceD, CMOpD, IFUPrefetchD, LSUPrefetchD, CZeroD, InstrValidD},
+                             {LdPiE, XReqE, XQMac8E, ALUSelectE, IEURegWriteE, ResultSrcE, MemRWE, JumpE, BranchE, ALUSrcAE, ALUSrcBE, ALUResultSrcE, CSRReadE, CSRWriteE, PrivilegedE, Funct3E, Funct7E, W64E, UW64E, SubArithE, MDUE, AtomicE, InvalidateICacheE, FlushDCacheE, FenceE, CMOpE, IFUPrefetchE, LSUPrefetchE, CZeroE, InstrValidE});
   flopenrc #(5)  Rs1EReg(clk, reset, FlushE, ~StallE, Rs1D, Rs1E);
   flopenrc #(5)  Rs2EReg(clk, reset, FlushE, ~StallE, Rs2D, Rs2E);
   flopenrc #(5)  RdEReg(clk, reset, FlushE, ~StallE, RdD, RdE);
@@ -458,16 +471,20 @@ module controller import cvw::*; #(parameter cvw_t P) (
   assign IntDivE = MDUE & Funct3E[2]; // Integer division operation
 
   // Memory stage pipeline control register
-  flopenrc #(25) controlregM(clk, reset, FlushM, ~StallM,
-                             {RegWriteE, ResultSrcE, MemRWE, CSRReadE, CSRWriteE, PrivilegedE, Funct3E, FWriteIntE, AtomicE, InvalidateICacheE, FlushDCacheE, FenceE, InstrValidE, IntDivE, CMOpE, LSUPrefetchE},
-                             {RegWriteM, ResultSrcM, MemRWM, CSRReadM, CSRWriteM, PrivilegedM, Funct3M, FWriteIntM, AtomicM, InvalidateICacheM, FlushDCacheM, FenceM, InstrValidM, IntDivM, CMOpM, LSUPrefetchM});
+  flopenrc #(26) controlregM(clk, reset, FlushM, ~StallM,
+                             {LdPiE, RegWriteE, ResultSrcE, MemRWE, CSRReadE, CSRWriteE, PrivilegedE, Funct3E, FWriteIntE, AtomicE, InvalidateICacheE, FlushDCacheE, FenceE, InstrValidE, IntDivE, CMOpE, LSUPrefetchE},
+                             {LdPiM, RegWriteM, ResultSrcM, MemRWM, CSRReadM, CSRWriteM, PrivilegedM, Funct3M, FWriteIntM, AtomicM, InvalidateICacheM, FlushDCacheM, FenceM, InstrValidM, IntDivM, CMOpM, LSUPrefetchM});
   flopenrc #(5)  RdMReg(clk, reset, FlushM, ~StallM, RdE, RdM);
+  flopenrc #(5)  Rs1MReg(clk, reset, FlushM, ~StallM, Rs1E, Rs1M);
 
   // Writeback stage pipeline control register
-  flopenrc #(5) controlregW(clk, reset, FlushW, ~StallW,
-                            {RegWriteM, ResultSrcM, IntDivM},
-                            {RegWriteW, ResultSrcW, IntDivW});
+  flopenrc #(6) controlregW(clk, reset, FlushW, ~StallW,
+                            {LdPiM, RegWriteM, ResultSrcM, IntDivM},
+                            {LdPiW, RegWriteW, ResultSrcW, IntDivW});
   flopenrc #(5) RdWReg(clk, reset, FlushW, ~StallW, RdM, RdW);
+  flopenrc #(5) Rs1WReg(clk, reset, FlushW, ~StallW, Rs1M, Rs1W);
+  assign PtrWriteW = LdPiW;                    // second write port: rs1 <- address of the load (IFResultW)
+  assign PtrRegW   = Rs1W;
 
   // Flush F, D, and E stages on a CSR write or Fence.I or SFence.VMA
   assign CSRWriteFenceM = CSRWriteM | FenceM;
@@ -493,5 +510,11 @@ module controller import cvw::*; #(parameter cvw_t P) (
   assign CSRRdStallD = CSRReadE & MatchDE;
   assign MDUStallD = MDUE & MatchDE; // Int mult/div is at least two cycle latency, even when coming from the FDIV
   assign FCvtIntStallD = FCvtIntE & MatchDE; // FPU to Integer transfers have single-cycle latency except fcvt
-  assign StructuralStallD = LoadStallD | StoreStallD | CSRRdStallD | MDUStallD | FCvtIntStallD;
+  // The updated pointer of an ldpi is not forwarded: it is written to the register file in Writeback and a
+  // Decode-stage reader sees it in the cycle the ldpi is in Writeback. A reader of rs1 stalls while the ldpi
+  // is in Execute or Memory. (In the GEMM loop the next use of the same pointer is many instructions later.)
+  logic PtrStallD;
+  assign PtrStallD = (LdPiE & (Rs1E != 5'b0) & ((Rs1D == Rs1E) | (Rs2D == Rs1E))) |
+                     (LdPiM & (Rs1M != 5'b0) & ((Rs1D == Rs1M) | (Rs2D == Rs1M)));
+  assign StructuralStallD = LoadStallD | StoreStallD | CSRRdStallD | MDUStallD | FCvtIntStallD | PtrStallD;
 endmodule

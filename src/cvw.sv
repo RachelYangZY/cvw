@@ -108,6 +108,7 @@ typedef struct packed {
   logic         ZICCLSM_SUPPORTED;
   logic         ZICOND_SUPPORTED;
   logic         XQMAC8_SUPPORTED;
+  logic         LDPI_SUPPORTED;
   logic         ZAAMO_SUPPORTED;
   logic         ZALRSC_SUPPORTED;
 

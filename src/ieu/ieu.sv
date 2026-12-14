@@ -93,6 +93,8 @@ module ieu import cvw::*; #(parameter cvw_t P) (
   logic [4:0] Rs2E;                                           // Source registers
   logic [1:0] ForwardAE, ForwardBE;                           // Select signals for forwarding multiplexers
   logic       RegWriteW;                                      // Register will be written in Writeback stage
+  logic       PtrWriteW;                                      // ldpi: second register write (pointer update) in Writeback stage
+  logic [4:0] PtrRegW;                                        // register written by that second write
   logic       BranchSignedE;                                  // Branch does signed comparison on operands
   logic       BMUActiveE;                                     // Bit manipulation instruction being executed
   logic [1:0] CZeroE;                                         // {czero.nez, czero.eqz} instructions active
@@ -108,7 +110,7 @@ module ieu import cvw::*; #(parameter cvw_t P) (
     .FCvtIntE, .ForwardAE, .ForwardBE, .CMOpM, .IFUPrefetchE, .LSUPrefetchM,
     .StallM, .FlushM, .MemRWE, .MemRWM, .CSRReadM, .CSRWriteM, .PrivilegedM, .AtomicM, .Funct3M,
     .FlushDCacheM, .InstrValidM, .InstrValidE, .InstrValidD, .FWriteIntM,
-    .StallW, .FlushW, .RegWriteW, .IntDivW, .ResultSrcW, .CSRWriteFenceM, .InvalidateICacheM,
+    .StallW, .FlushW, .RegWriteW, .IntDivW, .ResultSrcW, .PtrWriteW, .PtrRegW, .CSRWriteFenceM, .InvalidateICacheM,
     .RdW, .RdE, .RdM);
 
   datapath #(P) dp(
@@ -116,6 +118,6 @@ module ieu import cvw::*; #(parameter cvw_t P) (
     .Funct3E, .Funct7E, .ALUSrcAE, .ALUSrcBE, .ALUResultSrcE, .XQMac8E, .ALUSelectE, .JumpE, .BranchSignedE,
     .PCE, .PCLinkE, .FlagsE, .IEUAdrE, .ForwardedSrcAE, .ForwardedSrcBE, .BSelectE, .ZBBSelectE, .BALUControlE, .BMUActiveE, .CZeroE,
     .StallM, .FlushM, .FWriteIntM, .FIntResM, .SrcAM, .WriteDataM, .FCvtIntW,
-    .StallW, .FlushW, .RegWriteW, .IntDivW, .SquashSCW, .ResultSrcW, .ReadDataW, .FCvtIntResW,
+    .StallW, .FlushW, .RegWriteW, .PtrWriteW, .PtrRegW, .IntDivW, .SquashSCW, .ResultSrcW, .ReadDataW, .FCvtIntResW,
     .CSRReadValW, .MDUResultW, .FIntDivResultW, .RdW);
 endmodule

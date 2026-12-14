@@ -29,6 +29,7 @@ module datapath import cvw::*; #(parameter cvw_t P) (
   input  logic [6:0]        Funct7E,                 // Funct7 field of instruction in Execute stage
   input  logic              StallE, FlushE,          // Stall, flush Execute stage
   input  logic [1:0]        ForwardAE, ForwardBE,    // Forward ALU operands from later stages
+  input  logic              PtrFwdAW, PtrFwdBW,      // ldpi: the Writeback forward carries the updated pointer (IFResultW)
   input  logic              W64E, UW64E,             // W64/.uw-type instruction
   input  logic              SubArithE,               // Subtraction or arithmetic shift
   input  logic              ALUSrcAE, ALUSrcBE,      // ALU operands
@@ -97,8 +98,12 @@ module datapath import cvw::*; #(parameter cvw_t P) (
   flopenrc #(P.XLEN) RD2EReg(clk, reset, FlushE, ~StallE, R2D, R2E);
   flopenrc #(P.XLEN) ImmExtEReg(clk, reset, FlushE, ~StallE, ImmExtD, ImmExtE);
 
-  mux3  #(P.XLEN)  faemux(R1E, ResultW, IFResultM, ForwardAE, ForwardedSrcAE);
-  mux3  #(P.XLEN)  fbemux(R2E, ResultW, IFResultM, ForwardBE, ForwardedSrcBE);
+  // X4: a Writeback forward carries the ldpi pointer (IFResultW) instead of the loaded value when PtrFwd*W is set
+  logic [P.XLEN-1:0] FwdWA, FwdWB;
+  mux2  #(P.XLEN)  fwamux(ResultW, IFResultW, PtrFwdAW, FwdWA);
+  mux2  #(P.XLEN)  fwbmux(ResultW, IFResultW, PtrFwdBW, FwdWB);
+  mux3  #(P.XLEN)  faemux(R1E, FwdWA, IFResultM, ForwardAE, ForwardedSrcAE);
+  mux3  #(P.XLEN)  fbemux(R2E, FwdWB, IFResultM, ForwardBE, ForwardedSrcBE);
   comparator #(P.XLEN) comp(ForwardedSrcAE, ForwardedSrcBE, BranchSignedE, FlagsE);
   mux2  #(P.XLEN)  srcamux(ForwardedSrcAE, PCE, ALUSrcAE, SrcAE);
   mux2  #(P.XLEN)  srcbmux(ForwardedSrcBE, ImmExtE, ALUSrcBE, SrcBE);

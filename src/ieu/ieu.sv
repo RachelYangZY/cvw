@@ -93,7 +93,8 @@ module ieu import cvw::*; #(parameter cvw_t P) (
   logic [4:0] Rs2E;                                           // Source registers
   logic [1:0] ForwardAE, ForwardBE;                           // Select signals for forwarding multiplexers
   logic       RegWriteW;                                      // Register will be written in Writeback stage
-  logic       PtrWriteW;                                      // ldpi: second register write (pointer update) in Writeback stage
+  logic       PtrFwdAW, PtrFwdBW;                                 // ldpi pointer forwarded from Writeback
+logic       PtrWriteW;                                      // ldpi: second register write (pointer update) in Writeback stage
   logic [4:0] PtrRegW;                                        // register written by that second write
   logic       BranchSignedE;                                  // Branch does signed comparison on operands
   logic       BMUActiveE;                                     // Bit manipulation instruction being executed
@@ -107,14 +108,14 @@ module ieu import cvw::*; #(parameter cvw_t P) (
     .PCSrcE, .ALUSrcAE, .ALUSrcBE, .ALUResultSrcE, .XQMac8E, .ALUSelectE,
     .Funct3E, .Funct7E, .IntDivE, .W64E, .UW64E, .SubArithE, .BranchD, .BranchE, .JumpD, .JumpE,
     .BranchSignedE, .BSelectE, .ZBBSelectE, .BALUControlE, .BMUActiveE, .CZeroE, .MDUActiveE, .XReqE,
-    .FCvtIntE, .ForwardAE, .ForwardBE, .CMOpM, .IFUPrefetchE, .LSUPrefetchM,
+    .FCvtIntE, .ForwardAE, .ForwardBE, .PtrFwdAW, .PtrFwdBW, .CMOpM, .IFUPrefetchE, .LSUPrefetchM,
     .StallM, .FlushM, .MemRWE, .MemRWM, .CSRReadM, .CSRWriteM, .PrivilegedM, .AtomicM, .Funct3M,
     .FlushDCacheM, .InstrValidM, .InstrValidE, .InstrValidD, .FWriteIntM,
     .StallW, .FlushW, .RegWriteW, .IntDivW, .ResultSrcW, .PtrWriteW, .PtrRegW, .CSRWriteFenceM, .InvalidateICacheM,
     .RdW, .RdE, .RdM);
 
   datapath #(P) dp(
-    .clk, .reset, .ImmSrcD, .InstrD, .Rs1D, .Rs2D, .Rs2E, .StallE, .FlushE, .ForwardAE, .ForwardBE, .W64E, .UW64E, .SubArithE,
+    .clk, .reset, .ImmSrcD, .InstrD, .Rs1D, .Rs2D, .Rs2E, .StallE, .FlushE, .ForwardAE, .ForwardBE, .PtrFwdAW, .PtrFwdBW, .W64E, .UW64E, .SubArithE,
     .Funct3E, .Funct7E, .ALUSrcAE, .ALUSrcBE, .ALUResultSrcE, .XQMac8E, .ALUSelectE, .JumpE, .BranchSignedE,
     .PCE, .PCLinkE, .FlagsE, .IEUAdrE, .ForwardedSrcAE, .ForwardedSrcBE, .BSelectE, .ZBBSelectE, .BALUControlE, .BMUActiveE, .CZeroE,
     .StallM, .FlushM, .FWriteIntM, .FIntResM, .SrcAM, .WriteDataM, .FCvtIntW,

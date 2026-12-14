@@ -61,6 +61,7 @@ module controller import cvw::*; #(parameter cvw_t P) (
   output logic        IFUPrefetchE,            // instruction prefetch
   output logic        LSUPrefetchM,            // data prefetch
   output logic [1:0]  ForwardAE, ForwardBE,    // Select signals for forwarding multiplexers
+  output logic        PtrFwdAW, PtrFwdBW,       // Writeback forward carries the ldpi pointer (IFResultW) instead of ResultW
   // Memory stage control signals
   input  logic        StallM, FlushM,          // Stall, flush Memory stage
   output logic [1:0]  MemRWE,                  // Mem read/write: MemRWE[1] = 1 for read, MemRWE[0] = 1 for write
@@ -490,16 +491,27 @@ module controller import cvw::*; #(parameter cvw_t P) (
   assign CSRWriteFenceM = CSRWriteM | FenceM;
 
   // Forwarding logic: 10 forwards IFResultM from Memory stage, 01 forwards ResultW from Writeback stage
+  // ldpi pointer forwarding (X4): the updated pointer of an ldpi is its address, which is IFResultM while the ldpi
+  // is in Memory and IFResultW while it is in Writeback. It uses the same two forward selects (10 = M, 01 = W);
+  // PtrFwdAW/PtrFwdBW tell the datapath that the Writeback forward carries IFResultW instead of ResultW.
+  // rd != rs1 is required for ldpi, so a pointer match and a load-data (rd) match never hit the same stage.
+  logic PtrMatchAM, PtrMatchBM, PtrMatchAW, PtrMatchBW;
+  assign PtrMatchAM = LdPiM & (Rs1M != 5'b0) & (Rs1E == Rs1M);
+  assign PtrMatchBM = LdPiM & (Rs1M != 5'b0) & (Rs2E == Rs1M);
+  assign PtrMatchAW = LdPiW & (Rs1W != 5'b0) & (Rs1E == Rs1W);
+  assign PtrMatchBW = LdPiW & (Rs1W != 5'b0) & (Rs2E == Rs1W);
   always_comb begin
     ForwardAE = 2'b00;
     ForwardBE = 2'b00;
+    PtrFwdAW  = 1'b0;
+    PtrFwdBW  = 1'b0;
     if (Rs1E != 5'b0)
-      if      ((Rs1E == RdM) & RegWriteM) ForwardAE = 2'b10;
-      else if ((Rs1E == RdW) & RegWriteW) ForwardAE = 2'b01;
+      if      (((Rs1E == RdM) & RegWriteM) | PtrMatchAM) ForwardAE = 2'b10;
+      else if (((Rs1E == RdW) & RegWriteW) | PtrMatchAW) begin ForwardAE = 2'b01; PtrFwdAW = PtrMatchAW; end
 
     if (Rs2E != 5'b0)
-      if      ((Rs2E == RdM) & RegWriteM) ForwardBE = 2'b10;
-      else if ((Rs2E == RdW) & RegWriteW) ForwardBE = 2'b01;
+      if      (((Rs2E == RdM) & RegWriteM) | PtrMatchBM) ForwardBE = 2'b10;
+      else if (((Rs2E == RdW) & RegWriteW) | PtrMatchBW) begin ForwardBE = 2'b01; PtrFwdBW = PtrMatchBW; end
   end
 
   // Stall on dependent operations that finish in Mem Stage and can't bypass in time
@@ -510,11 +522,8 @@ module controller import cvw::*; #(parameter cvw_t P) (
   assign CSRRdStallD = CSRReadE & MatchDE;
   assign MDUStallD = MDUE & MatchDE; // Int mult/div is at least two cycle latency, even when coming from the FDIV
   assign FCvtIntStallD = FCvtIntE & MatchDE; // FPU to Integer transfers have single-cycle latency except fcvt
-  // The updated pointer of an ldpi is not forwarded: it is written to the register file in Writeback and a
-  // Decode-stage reader sees it in the cycle the ldpi is in Writeback. A reader of rs1 stalls while the ldpi
-  // is in Execute or Memory. (In the GEMM loop the next use of the same pointer is many instructions later.)
-  logic PtrStallD;
-  assign PtrStallD = (LdPiE & (Rs1E != 5'b0) & ((Rs1D == Rs1E) | (Rs2D == Rs1E))) |
-                     (LdPiM & (Rs1M != 5'b0) & ((Rs1D == Rs1M) | (Rs2D == Rs1M)));
-  assign StructuralStallD = LoadStallD | StoreStallD | CSRRdStallD | MDUStallD | FCvtIntStallD | PtrStallD;
+  // X4: the updated pointer of an ldpi is forwarded from Memory and Writeback (see above), so a following
+  // instruction that reads it needs no stall. A Decode-stage reader sees the register file value (written in the
+  // first half of the cycle through port 4) once the ldpi has left Writeback.
+  assign StructuralStallD = LoadStallD | StoreStallD | CSRRdStallD | MDUStallD | FCvtIntStallD;
 endmodule

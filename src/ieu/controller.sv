@@ -31,6 +31,7 @@ module controller import cvw::*; #(parameter cvw_t P) (
   output logic        StructuralStallD,        // Structural stalls detected by controller
   output logic        LoadStallD,              // Structural stalls for load, sent to performance counters
   output logic        StoreStallD,             // load after store hazard
+  output logic        MDUStallD,               // dependent use of a multiply/xrequant result, sent to performance counters
   output logic [4:0]  Rs1D, Rs2D, Rs2E,        // Register sources to read in Decode or Execute stage
   // Execute stage control signals
   input  logic        StallE, FlushE,          // Stall, flush Execute stage
@@ -153,7 +154,7 @@ module controller import cvw::*; #(parameter cvw_t P) (
   logic        IFUPrefetchD;                   // instruction prefetch
   logic        LSUPrefetchD, LSUPrefetchE;     // data prefetch
   logic        MatchDE;                        // Match between a source register in Decode stage and destination register in Execute stage
-  logic        FCvtIntStallD, MDUStallD, CSRRdStallD; // Stall due to fcvt to integer, multiply/divide, CSR read
+  logic        FCvtIntStallD, CSRRdStallD;    // Stall due to fcvt to integer, CSR read
   logic        FunctCZeroD;                    // Funct7 and Funct3 indicate czero.* (not including Op check)
   logic        BUW64D;                         // Indicates if it is a .uw type B instruction in Decode Stage
 

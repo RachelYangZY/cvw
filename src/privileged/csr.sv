@@ -41,7 +41,7 @@ module csr import cvw::*; #(parameter cvw_t P) (
   input  logic [4:0]               CauseM,                    // Trap cause
   input  logic                     SelHPTW,                   // hardware page table walker active, so base endianness on supervisor mode
   // inputs for performance counters
-  input  logic                     LoadStallD, StoreStallD,
+  input  logic                     LoadStallD, StoreStallD, MDUStallD,
   input  logic                     ICacheStallF,
   input  logic                     DCacheStallM,
   input  logic                     BPDirWrongM,
@@ -267,7 +267,7 @@ module csr import cvw::*; #(parameter cvw_t P) (
 
   // counters are always instantiated but may read as zero if not supported
   csrc #(P) counters(.clk, .reset, .StallE, .StallM, .StallW, .FlushM,
-    .InstrValidNotFlushedM, .LoadStallD, .StoreStallD, .CSRWriteM, .CSRMWriteM,
+    .InstrValidNotFlushedM, .LoadStallD, .StoreStallD, .MDUStallD, .CSRWriteM, .CSRMWriteM,
     .BPDirWrongM, .BTAWrongM, .RASPredPCWrongM, .IClassWrongM, .BPWrongM,
     .IClassM, .DCacheMiss, .DCacheAccess, .ICacheMiss, .ICacheAccess, .sfencevmaM,
     .InterruptM, .TrapM, .InvalidateICacheM, .ICacheStallF, .DCacheStallM, .DivBusyE, .FDivBusyE,

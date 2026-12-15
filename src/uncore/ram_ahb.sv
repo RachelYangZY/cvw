@@ -62,7 +62,8 @@ module ram_ahb import cvw::*; #(parameter cvw_t P,
   ram1p1rwbe #(P.USE_SRAM, DEPTH, P.XLEN, PRELOAD) memory(.clk(HCLK), .ce(1'b1),
     .addr(RamAddr[ADDR_WIDTH+OFFSET-1:OFFSET]), .we(memwriteD), .din(HWDATA), .bwe(HWSTRB), .dout(HREADRam));
 
-  // use this to add arbitrary latency to ram. Helps test AHB controller correctness
+  // RAM_LATENCY wait states on the first beat of each transfer (NONSEQ); the following beats of a burst
+  // (SEQ) take one cycle each, like a DRAM page: access latency, then one bus word per cycle
   if (P.RAM_LATENCY > 0) begin
     logic [7:0]       NextCycle, Cycle;
     logic             CntEn, CntRst;
@@ -80,7 +81,7 @@ module ram_ahb import cvw::*; #(parameter cvw_t P,
 
     always_comb begin
       case (CurrState)
-        READY:   if (initTrans & ~CycleFlag) NextState = DELAY;
+        READY:   if (initTrans & ~HTRANS[0] & ~CycleFlag) NextState = DELAY;
                  else                        NextState = READY;
         DELAY:   if (CycleFlag)              NextState = READY;
                  else                        NextState = DELAY;

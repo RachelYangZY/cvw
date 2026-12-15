@@ -67,6 +67,7 @@ module ieu import cvw::*; #(parameter cvw_t P) (
   output logic              StructuralStallD,                 // IEU detects structural hazard in Decode stage
   output logic              LoadStallD,                       // Structural stalls for load, sent to performance counters
   output logic              StoreStallD,                      // load after store hazard
+  output logic              MDUStallD,                        // multiply/xrequant result dependency, sent to performance counters
   output logic              CSRReadM, CSRWriteM, PrivilegedM, // CSR read, CSR write, is privileged instruction
   output logic              CSRWriteFenceM                    // CSR write or fence instruction needs to flush subsequent instructions
 );
@@ -103,7 +104,7 @@ logic       PtrWriteW;                                      // ldpi: second regi
   controller #(P) c(
     .clk, .reset, .StallD, .FlushD, .InstrD, .STATUS_FS, .ENVCFG_CBE, .ImmSrcD,
     .IllegalIEUFPUInstrD, .IllegalBaseInstrD,
-    .StructuralStallD, .LoadStallD, .StoreStallD, .Rs1D, .Rs2D, .Rs2E,
+    .StructuralStallD, .LoadStallD, .StoreStallD, .MDUStallD, .Rs1D, .Rs2D, .Rs2E,
     .StallE, .FlushE, .FlagsE, .FWriteIntE,
     .PCSrcE, .ALUSrcAE, .ALUSrcBE, .ALUResultSrcE, .XQMac8E, .ALUSelectE,
     .Funct3E, .Funct7E, .IntDivE, .W64E, .UW64E, .SubArithE, .BranchD, .BranchE, .JumpD, .JumpE,

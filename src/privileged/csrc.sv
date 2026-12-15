@@ -20,7 +20,7 @@ module csrc import cvw::*; #(parameter cvw_t P) (
   input  logic              clk, reset,
   input  logic              StallE, StallM, StallW,
   input  logic              FlushM,
-  input  logic              InstrValidNotFlushedM, LoadStallD, StoreStallD,
+  input  logic              InstrValidNotFlushedM, LoadStallD, StoreStallD, MDUStallD,
   input  logic              CSRMWriteM, CSRWriteM,
   input  logic              BPDirWrongM,
   input  logic              BTAWrongM,
@@ -117,7 +117,8 @@ module csrc import cvw::*; #(parameter cvw_t P) (
     assign CounterEvent[23] = TrapM & ~StallW & ~InterruptM;                             // exceptions taken, counted once; InstrValidNotFlushedM will be low
     // DivBusyE is never asserted on rv64gc, which divides integers in the FPU; coverage-exclusions-rv64gc.do excludes that row
     assign CounterEvent[24] = DivBusyE | FDivBusyE;                                      // division cycles
-    assign CounterEvent[31:25] = '0; // eventually give these sources, including FP instructions, I$/D$ misses, branches and mispredictions
+    assign CounterEvent[25] = MDUStallD & ~StallE;                                       // bubble cycles for a multiply/xrequant result used by the next instruction
+    assign CounterEvent[31:26] = '0; // eventually give these sources, including FP instructions, I$/D$ misses, branches and mispredictions
   end else begin : cevent
     assign CounterEvent[31:3] = '0;
   end

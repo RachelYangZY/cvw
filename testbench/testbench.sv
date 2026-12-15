@@ -600,11 +600,20 @@ module testbench;
   string InstrFName, InstrDName, InstrEName, InstrMName, InstrWName;
   logic [31:0] InstrW;
   flopenr #(32)    InstrWReg(clk, reset, ~dut.core.ieu.dp.StallW,  InstrM, InstrW);
+`ifdef FASTSIM
+  // Long runs (run_vcs --fast): decoding every stage into a string each cycle is a large share of the
+  // simulation time, and only the SW/SD names of the Memory-stage instruction are used below
+  always_comb
+    if (InstrM[6:0] == 7'b0100011 & InstrM[14:12] == 3'b011)      InstrMName = "SD";
+    else if (InstrM[6:0] == 7'b0100011 & InstrM[14:12] == 3'b010) InstrMName = "SW";
+    else                                                          InstrMName = "-";
+`else
   instrTrackerTB #(P.XLEN) it(clk, reset, dut.core.ieu.dp.FlushE,
                 dut.core.ifu.InstrRawF[31:0],
                 dut.core.ifu.InstrD, dut.core.ifu.InstrE,
                 InstrM,  InstrW,
                 InstrFName, InstrDName, InstrEName, InstrMName, InstrWName);
+`endif
 
   // watch for problems such as lockup, reading uninitialized memory, bad configs
 `ifdef MEMPIPE_PROBE

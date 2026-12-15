@@ -63,7 +63,7 @@ def parseArgs():
     parser.add_argument("--breker", "-b", help="Run Breker test", action="store_true")
     parser.add_argument("--ccov", "-c", help="Code coverage of testbench.dut.core", action="store_true")
     parser.add_argument("--fcov", "-f", help="Functional coverage: compile in the riscv-arch-test covergroups", action="store_true")
-    parser.add_argument("--fast", help="Long runs: no debug info (-line, +vc, -lca), Radiant optimizations (+rad)", action="store_true")
+    parser.add_argument("--fast", help="Long runs: no debug info (-line, +vc, -lca), Radiant optimizations (+rad), testbench without the per-stage instruction name decoders (FASTSIM)", action="store_true")
     return parser.parse_args()
 
 def generateFileList(testbench, params):
@@ -169,7 +169,7 @@ def compileDesign(wkdir, args):
     vcsStandardFlags = ["+lint=all,noGCWM,noUI,noSVA-UA,noIDTS,noNS,noULCO,noCAWM-L,noWMIA-L,noSV-PIU,noSTASKW_CO,noSTASKW_CO1,noSTASKW_RMCOF",
                         "-suppress", "+warn", "-sverilog", "+vc", "-Mupdate", "-line", "-full64", "-lca", "-ntb_opts", "sensitive_dyn"]
     if args.fast:
-        vcsStandardFlags = [f for f in vcsStandardFlags if f not in ("+vc", "-line", "-lca")] + ["+rad"]
+        vcsStandardFlags = [f for f in vcsStandardFlags if f not in ("+vc", "-line", "-lca")] + ["+rad", "+define+FASTSIM"]
     vcsCMD = ["vcs", *vcsStandardFlags, "-top", args.tb, *compileOptions, f"-Mdir={wkdir}", *includePath, f"{srcdir}/cvw.sv",
               *rtlFiles, "-o", f"{wkdir}/sim_out", "-work", wkdir, f"-Mlib={wkdir}", "-l", f"{logdir}/{os.path.basename(wkdir)}_compile.log"]
     print(f"Compiling VCS: {shlex.join(vcsCMD)}")

@@ -600,19 +600,21 @@ module testbench;
   string InstrFName, InstrDName, InstrEName, InstrMName, InstrWName;
   logic [31:0] InstrW;
   flopenr #(32)    InstrWReg(clk, reset, ~dut.core.ieu.dp.StallW,  InstrM, InstrW);
+  logic InstrMIsSD, InstrMIsSW;  // Memory-stage instruction is sd / sw (tohost and signature capture)
 `ifdef FASTSIM
   // Long runs (run_vcs --fast): decoding every stage into a string each cycle is a large share of the
-  // simulation time, and only the SW/SD names of the Memory-stage instruction are used below
-  always_comb
-    if (InstrM[6:0] == 7'b0100011 & InstrM[14:12] == 3'b011)      InstrMName = "SD";
-    else if (InstrM[6:0] == 7'b0100011 & InstrM[14:12] == 3'b010) InstrMName = "SW";
-    else                                                          InstrMName = "-";
+  // simulation time, so only the two stores are decoded and the instruction names stay empty.
+  // (Assigning InstrMName from an always_comb crashes VCS 2022.06 in assignmentpatternrewrite.)
+  assign InstrMIsSD = InstrM[6:0] == 7'b0100011 & InstrM[14:12] == 3'b011;
+  assign InstrMIsSW = InstrM[6:0] == 7'b0100011 & InstrM[14:12] == 3'b010;
 `else
   instrTrackerTB #(P.XLEN) it(clk, reset, dut.core.ieu.dp.FlushE,
                 dut.core.ifu.InstrRawF[31:0],
                 dut.core.ifu.InstrD, dut.core.ifu.InstrE,
                 InstrM,  InstrW,
                 InstrFName, InstrDName, InstrEName, InstrMName, InstrWName);
+  assign InstrMIsSD = InstrMName == "SD";
+  assign InstrMIsSW = InstrMName == "SW";
 `endif
 
   // watch for problems such as lockup, reading uninitialized memory, bad configs
@@ -658,9 +660,9 @@ module testbench;
   // tohost follows HTIF: a store whose bits 63:48 are device 1, command 1 is a console putchar
   // of bits 7:0, which configurations without a UART use for console output.  Any other store to
   // tohost reports the test result.  RV32 stores the upper word to tohost+4 before the lower word.
-  assign TohostStore   = (dut.core.lsu.IEUAdrM == tohost_addr & tohost_addr != 0) & (InstrMName == "SW" | InstrMName == "SD");
-  assign TohostHiStore = (dut.core.lsu.IEUAdrM == tohost_addr + 4 & tohost_addr != 0) & (InstrMName == "SW");
-  assign TohostWord    = (InstrMName == "SD") ? 64'(dut.core.WriteDataM) : {TohostHi, dut.core.WriteDataM[31:0]};
+  assign TohostStore   = (dut.core.lsu.IEUAdrM == tohost_addr & tohost_addr != 0) & (InstrMIsSW | InstrMIsSD);
+  assign TohostHiStore = (dut.core.lsu.IEUAdrM == tohost_addr + 4 & tohost_addr != 0) & InstrMIsSW;
+  assign TohostWord    = InstrMIsSD ? 64'(dut.core.WriteDataM) : {TohostHi, dut.core.WriteDataM[31:0]};
   assign HtifPutchar   = TohostStore & (TohostWord[63:48] == 16'h0101);
   assign TohostWrite   = TohostStore & ~HtifPutchar;
   always @(posedge clk) begin
@@ -695,8 +697,8 @@ module testbench;
   always @(posedge clk)
     if (SelectTest) Signature <= '{default: '0};
     else if (begin_signature_addr != 0 & SigOffset < SIG_WORDS*P.XLEN/8 & dut.core.InstrValidM & ~dut.core.StallM) begin
-      if (InstrMName == "SD") Signature[SigOffset/(P.XLEN/8)] <= dut.core.WriteDataM;
-      else if (InstrMName == "SW") Signature[SigOffset/(P.XLEN/8)][32*SigOffset[2]*(P.XLEN/64) +: 32] <= dut.core.WriteDataM[31:0];
+      if (InstrMIsSD) Signature[SigOffset/(P.XLEN/8)] <= dut.core.WriteDataM;
+      else if (InstrMIsSW) Signature[SigOffset/(P.XLEN/8)][32*SigOffset[2]*(P.XLEN/64) +: 32] <= dut.core.WriteDataM[31:0];
     end
 
   // The privileged unit, and with it minstret, only exists when ZICSR is supported

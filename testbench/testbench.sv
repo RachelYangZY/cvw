@@ -695,7 +695,7 @@ module testbench;
   logic [P.XLEN-1:0] SigOffset;
   assign SigOffset = dut.core.lsu.IEUAdrM - begin_signature_addr;
   always @(posedge clk)
-    if (SelectTest) Signature <= '{default: '0};
+    if (SelectTest) for (int s = 0; s < SIG_WORDS; s++) Signature[s] <= '0;  // '{default: '0} crashes VCS 2022.06 in some configs
     else if (begin_signature_addr != 0 & SigOffset < SIG_WORDS*P.XLEN/8 & dut.core.InstrValidM & ~dut.core.StallM) begin
       if (InstrMIsSD) Signature[SigOffset/(P.XLEN/8)] <= dut.core.WriteDataM;
       else if (InstrMIsSW) Signature[SigOffset/(P.XLEN/8)][32*SigOffset[2]*(P.XLEN/64) +: 32] <= dut.core.WriteDataM[31:0];

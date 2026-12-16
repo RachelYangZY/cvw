@@ -187,10 +187,9 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0, parameter STREAM
   assign PrefetchBusy  = PrefetchSel;
 
   // Signals back to the CPU
-  // Idle prefetch keeps CacheCommitted low so MemAccessPerformedM does not spuriously fire while the
-  // CPU continues; a demand conflict raises committed via PrefetchBusy & DemandConflict (stall path).
-  assign CacheCommitted = (CurrState != STATE_ACCESS) & ~(READ_ONLY_CACHE & (CurrState == STATE_ADDRESS_SETUP))
-                          & ~(STREAM_PREFETCH & PrefetchBusy & ~DemandConflict);
+  // Prefetch holds CacheCommitted (with CacheStall) so FlushStage cannot abandon an in-flight fill.
+  // Blocking stall keeps MemAccessPerformedM low via DCacheBusStallM.
+  assign CacheCommitted = (CurrState != STATE_ACCESS) & ~(READ_ONLY_CACHE & (CurrState == STATE_ADDRESS_SETUP));
   assign StallConditions = FlushCache | AnyMiss | (|CMOpM);                            // exclusion-tag: icache FlushCache
   assign CacheStall = (CurrState == STATE_ACCESS & StallConditions) | // exclusion-tag: icache StallStates
                       (CurrState == STATE_FETCH) |
@@ -198,7 +197,7 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0, parameter STREAM
                       (CurrState == STATE_WRITE_LINE) |  // this cycle writes the sram, must keep stalling so the next cycle can read the next hit/miss unless it's a write.
                       (CurrState == STATE_FLUSH) |
                       (CurrState == STATE_FLUSH_WRITEBACK) |
-                      (STREAM_PREFETCH & PrefetchBusy); // DEBUG: blocking + two-cycle probe
+                      (STREAM_PREFETCH & PrefetchBusy); // blocking prefetch (correctness first)
   // write enables internal to cache
   assign SetValid = CurrState == STATE_WRITE_LINE |
                     (CurrState == STATE_PREFETCH_WRITE) |

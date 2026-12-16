@@ -115,9 +115,16 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0, parameter STREAM
   // points to the correct address, but PCF is the reset vector.  Read from PAdr for one cycle.
   flop #(1) resetDelayReg(.clk, .d(reset), .q(resetDelay));
 
+  // Idle prefetch keeps CacheCommitted low so the pipeline may flush; do not abandon an
+  // in-flight prefetch bus fill on FlushStage (would desync the AHB data beat / FetchBuffer).
+  logic PrefetchBusHold;
+  assign PrefetchBusHold = STREAM_PREFETCH &
+                           ((CurrState == STATE_PREFETCH_FETCH) | (CurrState == STATE_PREFETCH_WRITE));
+
   always_ff @(posedge clk)
-    if (reset | FlushStage)    CurrState <= STATE_ACCESS;
-    else CurrState <= NextState;
+    if (reset)                                    CurrState <= STATE_ACCESS;
+    else if (FlushStage & ~PrefetchBusHold)       CurrState <= STATE_ACCESS;
+    else                                          CurrState <= NextState;
 
   assign DemandConflict = (|CacheRW) | FlushCache | (|CMOpM);
   assign PrefetchIdleStart = STREAM_PREFETCH & PrefetchPending & ~DemandConflict & ~Stall & ~InvalidateCache;

@@ -163,10 +163,9 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0, parameter STREAM
       // FetchBuffer at PAdr and would poison a waiting demand load).
       STATE_PREFETCH_PROBE:  if (~STREAM_PREFETCH | DemandConflict)                 NextState = STATE_ACCESS;
                              else                                                  NextState = STATE_PREFETCH_CHECK;
+      // DEBUG: never start the bus; only probe. If PASS, AHB prefetch txn is the bug.
       STATE_PREFETCH_CHECK:  if (~STREAM_PREFETCH | DemandConflict)                 NextState = STATE_ACCESS;
-                             else if (Hit | LineDirty)                             NextState = STATE_ACCESS; // present, or skip dirty victim
-                             else                                                  NextState = STATE_PREFETCH_FETCH;
-      // DEBUG: drop fetched data (no PREFETCH_WRITE/SetValid). If stage9 PASSes, install is the bug.
+                             else                                                  NextState = STATE_ACCESS;
       STATE_PREFETCH_FETCH:  if (~STREAM_PREFETCH)                                 NextState = STATE_ACCESS;
                              else if (CacheBusAck)                                 NextState = STATE_ACCESS;
                              else                                                  NextState = STATE_PREFETCH_FETCH;

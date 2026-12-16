@@ -166,8 +166,9 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0, parameter STREAM
       STATE_PREFETCH_CHECK:  if (~STREAM_PREFETCH | DemandConflict)                 NextState = STATE_ACCESS;
                              else if (Hit | LineDirty)                             NextState = STATE_ACCESS; // present, or skip dirty victim
                              else                                                  NextState = STATE_PREFETCH_FETCH;
+      // DEBUG: drop fetched data (no PREFETCH_WRITE/SetValid). If stage9 PASSes, install is the bug.
       STATE_PREFETCH_FETCH:  if (~STREAM_PREFETCH)                                 NextState = STATE_ACCESS;
-                             else if (CacheBusAck)                                 NextState = STATE_PREFETCH_WRITE;
+                             else if (CacheBusAck)                                 NextState = STATE_ACCESS;
                              else                                                  NextState = STATE_PREFETCH_FETCH;
       STATE_PREFETCH_WRITE:                                                        NextState = STATE_ACCESS;
       default:                                                                     NextState = STATE_ACCESS;
@@ -178,6 +179,7 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0, parameter STREAM
   assign PrefetchDone  = STREAM_PREFETCH & (
                            ((CurrState == STATE_PREFETCH_PROBE) & (NextState == STATE_ACCESS)) |
                            ((CurrState == STATE_PREFETCH_CHECK) & (NextState == STATE_ACCESS)) |
+                           ((CurrState == STATE_PREFETCH_FETCH) & (NextState == STATE_ACCESS)) |
                            (CurrState == STATE_PREFETCH_WRITE));
   assign PrefetchSel   = STREAM_PREFETCH & (
                            (CurrState == STATE_PREFETCH_PROBE) |

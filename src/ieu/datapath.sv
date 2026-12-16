@@ -46,6 +46,7 @@ module datapath import cvw::*; #(parameter cvw_t P) (
   output logic [1:0]        FlagsE,                  // Comparison flags ({eq, lt})
   output logic [P.XLEN-1:0] IEUAdrE,                 // Address computed by ALU
   output logic [P.XLEN-1:0] ForwardedSrcAE, ForwardedSrcBE, // ALU sources before the mux chooses between them and PCE to put in srcA/B
+  output logic [31:0]       XQDotE,                  // xqmac8 dot product of the forwarded operands (for xqmacc)
   // Memory stage signals
   input  logic              StallM, FlushM,          // Stall, flush Memory stage
   input  logic              FWriteIntM, FCvtIntW,    // FPU writes integer register file, FPU converts float to int
@@ -120,8 +121,10 @@ module datapath import cvw::*; #(parameter cvw_t P) (
     logic [P.XLEN-1:0] XQMac8ResultE;
     xqmac8 #(P.XLEN) xqmac8unit(ForwardedSrcAE, ForwardedSrcBE, XQMac8ResultE);
     mux2  #(P.XLEN)  xqmac8mux(IEUBaseResultE, XQMac8ResultE, XQMac8E, IEUResultE);
+    assign XQDotE = XQMac8ResultE[31:0];   // X7: the same dot product feeds the accumulators of xqmacc
   end else begin : noxqmac8
     assign IEUResultE = IEUBaseResultE;
+    assign XQDotE = '0;
   end
 
   // Memory stage pipeline register

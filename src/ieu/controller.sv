@@ -58,6 +58,8 @@ module controller import cvw::*; #(parameter cvw_t P) (
   output logic [1:0]  CZeroE,                  // {czero.nez, czero.eqz} instructions active
   output logic        MDUActiveE,              // Mul/Div instruction being executed
   output logic        XReqE,                   // xrequant instruction in Execute (handled in the MDU, like mul)
+  output logic        XQMaccE, XQMrdE,         // xqmacc / xqmrd in Execute (accumulator file in the MDU)
+  output logic [3:0]  AccIdxE,                 // accumulator number: rd field of xqmacc, rs1 field of xqmrd
   output logic [3:0]  CMOpM,                   // 1: cbo.inval; 2: cbo.clean; 4: cbo.flush; 8: cbo.zero
   output logic        IFUPrefetchE,            // instruction prefetch
   output logic        LSUPrefetchM,            // data prefetch
@@ -250,6 +252,13 @@ module controller import cvw::*; #(parameter cvw_t P) (
   // Stage 3: xrequant (funct3 = 1) is a multiply-class operation: it is controlled like mul (result from the
   // MDU in Writeback, dependents stalled), and the MDU finishes it in the Memory stage.
   assign XReqD   = XCustomFunctD & (InstrD[6:0] == 7'b0001011) & (Funct3D == 3'b001);
+  // X7: xqmacc a, rs1, rs2 (funct3 = 2) adds the xqmac8 dot product into accumulator a (rd field, 0-15) and
+  // writes no register, so it is decoded as an ALU operation with RegWrite = 0 (no false dependencies on x0-x15).
+  // xqmrd rd, a (funct3 = 3, rs2 = x0) reads and clears accumulator a (rs1 field); it is controlled like xrequant.
+  logic XAccFunctD, XQMaccD, XQMrdD;
+  assign XAccFunctD = P.XACC_SUPPORTED & (Funct7D == 7'b0101011) & (InstrD[6:0] == 7'b0001011);
+  assign XQMaccD = XAccFunctD & (Funct3D == 3'b010) & ~RdD[4];
+  assign XQMrdD  = XAccFunctD & (Funct3D == 3'b011) & ~Rs1D[4] & (Rs2D == 5'b0);
 
   // Course project extension: ldpi rd, imm(rs1) (custom-1 opcode 0x2b, I-type, funct3 = 3):
   //   rs1 = rs1 + imm; rd = mem64[rs1]   (pre-increment: the load address is the new pointer value)
@@ -283,6 +292,10 @@ module controller import cvw::*; #(parameter cvw_t P) (
       7'b0001011: if (XCustomFunctD)
                       ControlsD = XReqD ? `CTRLW'b1_000_00_00_011_0_0_0_0_0_0_0_0_1_00_0_0  // custom-0 xrequant: like mul (ResultSrc = MDU, MDU = 1)
                                         : `CTRLW'b1_000_00_00_000_0_1_0_0_0_0_0_0_0_00_0_0; // custom-0 xqmac8: R-type ALU op
+                  else if (XQMaccD)
+                      ControlsD = `CTRLW'b0_000_00_00_000_0_1_0_0_0_0_0_0_0_00_0_0;         // custom-0 xqmacc: ALU op, no register write
+                  else if (XQMrdD)
+                      ControlsD = `CTRLW'b1_000_00_00_011_0_0_0_0_0_0_0_0_1_00_0_0;         // custom-0 xqmrd: like xrequant
       7'b0010011: if (IFunctD)
                       ControlsD = `CTRLW'b1_000_01_00_000_0_1_0_0_0_0_0_0_0_00_0_0; // I-type ALU
       7'b0010111:     ControlsD = `CTRLW'b1_100_11_00_000_0_0_0_0_0_0_0_0_0_00_0_0; // auipc
@@ -452,6 +465,8 @@ module controller import cvw::*; #(parameter cvw_t P) (
   flopenrc #(48) controlregE(clk, reset, FlushE, ~StallE,
                              {LdPiD, XReqD, XQMac8D, ALUSelectD, RegWriteD, ResultSrcD, MemRWD, JumpD, BranchD, ALUSrcAD, ALUSrcBD, ALUResultSrcD, CSRReadD, CSRWriteD, PrivilegedD, Funct3D, Funct7D, W64D, BUW64D, SubArithD, MDUD, AtomicD, InvalidateICacheD, FlushDCacheD, FenceD, CMOpD, IFUPrefetchD, LSUPrefetchD, CZeroD, InstrValidD},
                              {LdPiE, XReqE, XQMac8E, ALUSelectE, IEURegWriteE, ResultSrcE, MemRWE, JumpE, BranchE, ALUSrcAE, ALUSrcBE, ALUResultSrcE, CSRReadE, CSRWriteE, PrivilegedE, Funct3E, Funct7E, W64E, UW64E, SubArithE, MDUE, AtomicE, InvalidateICacheE, FlushDCacheE, FenceE, CMOpE, IFUPrefetchE, LSUPrefetchE, CZeroE, InstrValidE});
+  flopenrc #(2)  XAccEReg(clk, reset, FlushE, ~StallE, {XQMaccD, XQMrdD}, {XQMaccE, XQMrdE});
+  assign AccIdxE = XQMrdE ? Rs1E[3:0] : RdE[3:0];
   flopenrc #(5)  Rs1EReg(clk, reset, FlushE, ~StallE, Rs1D, Rs1E);
   flopenrc #(5)  Rs2EReg(clk, reset, FlushE, ~StallE, Rs2D, Rs2E);
   flopenrc #(5)  RdEReg(clk, reset, FlushE, ~StallE, RdD, RdE);

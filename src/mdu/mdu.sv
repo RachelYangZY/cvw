@@ -25,6 +25,9 @@ module mdu import cvw::*; #(parameter cvw_t P) (
   input  logic              IntDivE, W64E,                  // Integer division/remainder, and W-type instructions
   input  logic              MDUActiveE,                     // Mul/Div instruction being executed
   input  logic              XReqE,                          // xrequant instruction being executed (course project extension)
+  input  logic              XQMaccE, XQMrdE,                // xqmacc / xqmrd being executed (course project extension X7)
+  input  logic [3:0]        AccIdxE,                        // their accumulator number
+  input  logic [31:0]       XQDotE,                         // xqmac8 dot product from the IEU
   output logic [P.XLEN-1:0] MDUResultW,                     // multiply/divide result
   output logic              DivBusyE                        // busy signal to stall pipeline in Execute stage
 );
@@ -33,7 +36,8 @@ module mdu import cvw::*; #(parameter cvw_t P) (
   logic [P.XLEN-1:0]        QuotM, RemM;                    // quotient and remainder from divider
   logic [P.XLEN-1:0]        PrelimResultM;                  // selected result before W truncation
   logic [P.XLEN-1:0]        MDUBaseResultM;                 // mul/div result after W truncation
-  logic [P.XLEN-1:0]        MDUResultM;                     // result written back (mul/div, or xrequant)
+  logic [P.XLEN-1:0]        MDUReqResultM;                  // mul/div or xrequant result
+  logic [P.XLEN-1:0]        MDUResultM;                     // result written back (mul/div, xrequant or xqmrd)
   logic                     W64M;                           // W-type instruction
 
   // Multiplier
@@ -82,9 +86,20 @@ module mdu import cvw::*; #(parameter cvw_t P) (
     logic [P.XLEN-1:0] XReqResultM;
     flopenrc #(1) XReqMReg(clk, reset, FlushM, ~StallM, XReqE, XReqM);
     xrequant #(P.XLEN) xrequant(.clk, .reset, .StallM, .FlushM, .ForwardedSrcAE, .ForwardedSrcBE, .ResultM(XReqResultM));
-    assign MDUResultM = XReqM ? XReqResultM : MDUBaseResultM;
+    assign MDUReqResultM = XReqM ? XReqResultM : MDUBaseResultM;
   end else begin : noxreq
-    assign MDUResultM = MDUBaseResultM;
+    assign MDUReqResultM = MDUBaseResultM;
+  end
+
+  // Course project extension X7: accumulator file (xqmacc, xqmrd); xqmrd's result replaces the mul/div result
+  if (P.XACC_SUPPORTED && P.XQMAC8_SUPPORTED && P.XLEN == 64) begin : xaccgen
+    logic              XQMrdM;
+    logic [P.XLEN-1:0] XAccResultM;
+    xacc #(P.XLEN) xacc(.clk, .reset, .StallM, .FlushM, .StallW, .FlushW, .XQMaccE, .XQMrdE, .AccIdxE, .XQDotE,
+                        .XQMrdM, .ResultM(XAccResultM));
+    assign MDUResultM = XQMrdM ? XAccResultM : MDUReqResultM;
+  end else begin : noxacc
+    assign MDUResultM = MDUReqResultM;
   end
 
   // Writeback stage pipeline register

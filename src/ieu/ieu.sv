@@ -36,6 +36,9 @@ module ieu import cvw::*; #(parameter cvw_t P) (
   output logic [4:0]        RdE,                              // Destination register
   output logic              MDUActiveE,                       // Mul/Div instruction being executed
   output logic              XReqE,                            // xrequant instruction in Execute (handled in the MDU)
+  output logic              XQMaccE, XQMrdE,                  // xqmacc / xqmrd in Execute (accumulators in the MDU)
+  output logic [3:0]        AccIdxE,                          // their accumulator number
+  output logic [31:0]       XQDotE,                           // xqmac8 dot product of the Execute operands
   output logic [3:0]        CMOpM,                            // 1: cbo.inval; 2: cbo.clean; 4: cbo.flush; 8: cbo.zero
   output logic              IFUPrefetchE,                     // instruction prefetch
   output logic              LSUPrefetchM,                     // data prefetch
@@ -109,7 +112,7 @@ logic       PtrWriteW;                                      // ldpi: second regi
     .PCSrcE, .ALUSrcAE, .ALUSrcBE, .ALUResultSrcE, .XQMac8E, .ALUSelectE,
     .Funct3E, .Funct7E, .IntDivE, .W64E, .UW64E, .SubArithE, .BranchD, .BranchE, .JumpD, .JumpE,
     .BranchSignedE, .BSelectE, .ZBBSelectE, .BALUControlE, .BMUActiveE, .CZeroE, .MDUActiveE, .XReqE,
-    .FCvtIntE, .ForwardAE, .ForwardBE, .PtrFwdAW, .PtrFwdBW, .CMOpM, .IFUPrefetchE, .LSUPrefetchM,
+    .XQMaccE, .XQMrdE, .AccIdxE, .FCvtIntE, .ForwardAE, .ForwardBE, .PtrFwdAW, .PtrFwdBW, .CMOpM, .IFUPrefetchE, .LSUPrefetchM,
     .StallM, .FlushM, .MemRWE, .MemRWM, .CSRReadM, .CSRWriteM, .PrivilegedM, .AtomicM, .Funct3M,
     .FlushDCacheM, .InstrValidM, .InstrValidE, .InstrValidD, .FWriteIntM,
     .StallW, .FlushW, .RegWriteW, .IntDivW, .ResultSrcW, .PtrWriteW, .PtrRegW, .CSRWriteFenceM, .InvalidateICacheM,
@@ -118,7 +121,7 @@ logic       PtrWriteW;                                      // ldpi: second regi
   datapath #(P) dp(
     .clk, .reset, .ImmSrcD, .InstrD, .Rs1D, .Rs2D, .Rs2E, .StallE, .FlushE, .ForwardAE, .ForwardBE, .PtrFwdAW, .PtrFwdBW, .W64E, .UW64E, .SubArithE,
     .Funct3E, .Funct7E, .ALUSrcAE, .ALUSrcBE, .ALUResultSrcE, .XQMac8E, .ALUSelectE, .JumpE, .BranchSignedE,
-    .PCE, .PCLinkE, .FlagsE, .IEUAdrE, .ForwardedSrcAE, .ForwardedSrcBE, .BSelectE, .ZBBSelectE, .BALUControlE, .BMUActiveE, .CZeroE,
+    .PCE, .PCLinkE, .FlagsE, .IEUAdrE, .ForwardedSrcAE, .ForwardedSrcBE, .XQDotE, .BSelectE, .ZBBSelectE, .BALUControlE, .BMUActiveE, .CZeroE,
     .StallM, .FlushM, .FWriteIntM, .FIntResM, .SrcAM, .WriteDataM, .FCvtIntW,
     .StallW, .FlushW, .RegWriteW, .PtrWriteW, .PtrRegW, .IntDivW, .SquashSCW, .ResultSrcW, .ReadDataW, .FCvtIntResW,
     .CSRReadValW, .MDUResultW, .FIntDivResultW, .RdW);

@@ -62,10 +62,15 @@ module dstream #(
 
   flopenr #(IDXW) VictimReg(clk, reset, LoadAccess & LoadMiss & ~HaveFree, Victim + 1'b1, Victim);
   flopenr #(IDXW) IssuedReg(clk, reset, PrefetchIssue, IssueIdx, IssuedIdx);
+  // Hold the issued line address for the whole fill. PrefetchAdr must not track IssueIdx
+  // combinationally: after PrefetchIssue clears Pending[IssueIdx], IssueIdx can move to another
+  // pending stream and would retarget EffPAdr / CacheBusAdr mid-fetch.
+  logic [LINEADDRW-1:0] IssuedLine;
+  flopenr #(LINEADDRW) IssuedLineReg(clk, reset, PrefetchIssue, NextLine[IssueIdx], IssuedLine);
   assign AllocIdx = HaveFree ? FreeIdx : Victim;
 
   assign PrefetchPending = (|PendOH) & ~PrefetchBusy;
-  assign PrefetchAdr = {NextLine[IssueIdx], {OFFSETLEN{1'b0}}};
+  assign PrefetchAdr = {IssuedLine, {OFFSETLEN{1'b0}}};
 
   always_ff @(posedge clk) begin
     if (reset) begin

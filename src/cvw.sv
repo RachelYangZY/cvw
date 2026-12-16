@@ -110,6 +110,8 @@ typedef struct packed {
   logic         XQMAC8_SUPPORTED;
   logic         LDPI_SUPPORTED;
   logic         XACC_SUPPORTED;
+  logic         DSTREAM_SUPPORTED;
+  int           DSTREAM_STREAMS;
   logic         ZAAMO_SUPPORTED;
   logic         ZALRSC_SUPPORTED;
 

@@ -31,6 +31,8 @@ localparam logic ZICCLSM_SUPPORTED  = 0; // Misaligned loads/stores
 localparam logic ZICOND_SUPPORTED   = 0; // Integer conditional operations
 localparam logic XQMAC8_SUPPORTED   = 1; // custom-0 xqmac8 / xrequant (course project extension)
 localparam logic LDPI_SUPPORTED     = 1; // custom-1 ldpi pre-increment load (course project extension)
+localparam logic DSTREAM_SUPPORTED = 0; // X9 multi-stream next-line D$ prefetch
+localparam int  DSTREAM_STREAMS   = 8; // streams tracked by the prefetcher
 localparam logic XACC_SUPPORTED     = 0; // custom-0 xqmacc/xqmrd internal accumulators (course project extension)
 
 // Multiplication & division extensions

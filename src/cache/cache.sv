@@ -17,7 +17,8 @@
 ////////////////////////////////////////////////////////////////////////////////////////////////
 
 module cache import cvw::*; #(parameter cvw_t P,
-                              parameter PA_BITS, LINELEN, NUMSETS, OFFSETLEN, SETLEN, NUMWAYS, LOGBWPL, WORDLEN, MUXINTERVAL, READ_ONLY_CACHE) (
+                              parameter PA_BITS, LINELEN, NUMSETS, OFFSETLEN, SETLEN, NUMWAYS, LOGBWPL, WORDLEN, MUXINTERVAL, READ_ONLY_CACHE,
+                              parameter STREAM_PREFETCH = 0) (
   input  logic                   clk,
   input  logic                   reset,
   input  logic                   Stall,             // Stall the cache, preventing new accesses. In-flight access finished but does not return to READY
@@ -46,7 +47,8 @@ module cache import cvw::*; #(parameter cvw_t P,
   input  logic [LOGBWPL-1:0]     BeatCount,         // Beat in burst
   input  logic [LINELEN-1:0]     FetchBuffer,       // Buffer long enough to hold entire cache line arriving from bus
   output logic [1:0]             CacheBusRW,        // [1] Read (cache line fetch) or [0] write bus (cache line writeback)
-  output logic [PA_BITS-1:0]     CacheBusAdr        // Address for bus access
+  output logic [PA_BITS-1:0]     CacheBusAdr,       // Address for bus access
+  output logic                   PrefetchBusy       // X9: stream prefetch in flight (LSU gates BusStall)
 );
 
   // Cache parameters
@@ -56,6 +58,9 @@ module cache import cvw::*; #(parameter cvw_t P,
 
   logic                          SelAdrData;
   logic                          SelAdrTag;
+  logic                          PrefetchSel, PrefetchPending, PrefetchIssue, PrefetchDone;
+  logic                          LoadAccess, LoadMissOut, LoadHitOut;
+  logic [PA_BITS-1:0]            PrefetchAdr, EffPAdr;
   logic [1:0]                    AdrSelMuxSelData;
   logic [1:0]                    AdrSelMuxSelTag, AdrSelMuxSelLRU;
   logic [SETLEN-1:0]             CacheSetData;
@@ -93,19 +98,20 @@ module cache import cvw::*; #(parameter cvw_t P,
   // The icache must update to the newest PCNextF on flush as it is probably a trap.  Trap
   // sets PCNextF to XTVEC and the icache must start reading the instruction.
   assign AdrSelMuxSelData = {FlushCache, ((SelAdrData | SelHPTW) & ~((READ_ONLY_CACHE == 1) & FlushStage))};
-  mux3 #(SETLEN) AdrSelMuxData(NextSet[SETTOP-1:OFFSETLEN], PAdr[SETTOP-1:OFFSETLEN], FlushAdr,
+  assign EffPAdr = PrefetchSel ? PrefetchAdr : PAdr;
+  mux3 #(SETLEN) AdrSelMuxData(NextSet[SETTOP-1:OFFSETLEN], EffPAdr[SETTOP-1:OFFSETLEN], FlushAdr,
     AdrSelMuxSelData, CacheSetData);
   assign AdrSelMuxSelTag = {FlushCache, ((SelAdrTag | SelHPTW) & ~((READ_ONLY_CACHE == 1) & FlushStage))};
-  mux3 #(SETLEN) AdrSelMuxTag(NextSet[SETTOP-1:OFFSETLEN], PAdr[SETTOP-1:OFFSETLEN], FlushAdr,
+  mux3 #(SETLEN) AdrSelMuxTag(NextSet[SETTOP-1:OFFSETLEN], EffPAdr[SETTOP-1:OFFSETLEN], FlushAdr,
     AdrSelMuxSelTag, CacheSetTag);
 
   assign AdrSelMuxSelLRU = {FlushCache, ((SelAdrTag | SelHPTW | Stall) & ~((READ_ONLY_CACHE == 1) & FlushStage))};
-  mux3 #(SETLEN) AdrSelMuxLRU(NextSet[SETTOP-1:OFFSETLEN], PAdr[SETTOP-1:OFFSETLEN], FlushAdr,
+  mux3 #(SETLEN) AdrSelMuxLRU(NextSet[SETTOP-1:OFFSETLEN], EffPAdr[SETTOP-1:OFFSETLEN], FlushAdr,
     AdrSelMuxSelLRU, CacheSetLRU);
 
   // Array of cache ways, along with victim, hit, dirty, and read merging logic
   cacheway #(P, PA_BITS, NUMSETS, LINELEN, TAGLEN, OFFSETLEN, SETLEN, READ_ONLY_CACHE) CacheWays[NUMWAYS-1:0](
-    .clk, .reset, .CacheEn, .CacheSetData, .CacheSetTag, .PAdr, .LineWriteData, .LineByteMask, .SelVictim,
+    .clk, .reset, .CacheEn, .CacheSetData, .CacheSetTag, .PAdr(EffPAdr), .LineWriteData, .LineByteMask, .SelVictim,
     .SetValid, .ClearValid, .SetDirty, .ClearDirty, .VictimWay,
     .FlushWay, .FlushCache, .ReadDataLineWay, .HitWay, .ValidWay, .DirtyWay, .HitDirtyWay, .TagWay, .FlushStage, .InvalidateCache, .InvalidateFlushStage);
 
@@ -113,7 +119,7 @@ module cache import cvw::*; #(parameter cvw_t P,
   if (NUMWAYS > 1) begin : vict
     cacheLRU #(NUMWAYS, SETLEN, NUMSETS) cacheLRU(
       .clk, .reset, .CacheEn, .HitWay, .ValidWay, .VictimWay, .CacheSetLRU, .LRUWriteEn,
-      .SetValid, .PAdr(PAdr[SETTOP-1:OFFSETLEN]), .InvalidateCache, .InvalidateFlushStage);
+      .SetValid, .PAdr(EffPAdr[SETTOP-1:OFFSETLEN]), .InvalidateCache, .InvalidateFlushStage);
   end else
     assign VictimWay = 1'b1; // one hot.
 
@@ -143,8 +149,8 @@ module cache import cvw::*; #(parameter cvw_t P,
     .PAdr(WordOffsetAddr), .ReadDataLine, .ReadDataWord);
 
   // Bus address for fetch, writeback, or flush writeback
-  mux3 #(PA_BITS) CacheBusAdrMux(.d0({PAdr[PA_BITS-1:OFFSETLEN], {OFFSETLEN{1'b0}}}),
-    .d1({Tag, PAdr[SETTOP-1:OFFSETLEN], {OFFSETLEN{1'b0}}}),
+  mux3 #(PA_BITS) CacheBusAdrMux(.d0({EffPAdr[PA_BITS-1:OFFSETLEN], {OFFSETLEN{1'b0}}}),
+    .d1({Tag, EffPAdr[SETTOP-1:OFFSETLEN], {OFFSETLEN{1'b0}}}),
     .d2({Tag, FlushAdr, {OFFSETLEN{1'b0}}}),
     .s({FlushCache, SelWriteback}), .y(CacheBusAdr));
 
@@ -207,12 +213,28 @@ module cache import cvw::*; #(parameter cvw_t P,
   // Cache FSM
   /////////////////////////////////////////////////////////////////////////////////////////////
 
-  cachefsm #(READ_ONLY_CACHE) cachefsm(.clk, .reset, .CacheBusRW, .CacheBusAck,
+  logic PrefetchBusy_int;
+  assign PrefetchBusy = STREAM_PREFETCH ? PrefetchBusy_int : 1'b0;
+
+  if (STREAM_PREFETCH) begin : stream
+    dstream #(.PA_BITS(PA_BITS), .OFFSETLEN(OFFSETLEN), .NSTREAMS(P.DSTREAM_STREAMS)) dstream(
+      .clk, .reset, .LoadAccess, .LoadMiss(LoadMissOut), .LoadHit(LoadHitOut), .PAdr,
+      .PrefetchIssue, .PrefetchDone, .PrefetchBusy(PrefetchBusy_int),
+      .PrefetchPending, .PrefetchAdr);
+  end else begin : nostream
+    assign PrefetchPending = 1'b0;
+    assign PrefetchAdr = '0;
+  end
+
+  cachefsm #(.READ_ONLY_CACHE(READ_ONLY_CACHE), .STREAM_PREFETCH(STREAM_PREFETCH)) cachefsm(
+    .clk, .reset, .CacheBusRW, .CacheBusAck,
     .FlushStage, .InvalidateFlushStage, .CacheRW, .Stall,
     .Hit, .LineDirty, .HitLineDirty, .CacheStall, .CacheCommitted,
     .CacheMiss, .CacheAccess, .SelAdrData, .SelAdrTag, .SelVictim,
     .ClearDirty, .SetDirty, .SetValid, .ClearValid, .SelWriteback,
     .FlushAdrCntEn, .FlushWayCntEn, .FlushCntRst,
     .FlushAdrFlag, .FlushWayFlag, .FlushCache, .SelFetchBuffer,
-    .InvalidateCache, .CMOpM, .CacheEn, .LRUWriteEn);
+    .InvalidateCache, .CMOpM, .CacheEn, .LRUWriteEn,
+    .PrefetchPending, .PrefetchSel, .PrefetchBusy(PrefetchBusy_int),
+    .PrefetchIssue, .PrefetchDone, .LoadAccess, .LoadMissOut, .LoadHitOut);
 endmodule

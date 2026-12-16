@@ -280,13 +280,14 @@ module ifu import cvw::*; #(parameter cvw_t P) (
       // Wait for an ITLB walk (miss or A update) before fetching: a fill from the old PA would be tagged with the new PA
       assign BusRW = ~ITLBMissOrUpdateRawF & ~CacheableF & ~SelIROM & ~IFUFaultF ? IFURWF : '0;
       assign CacheRWF = ~ITLBMissOrUpdateRawF & CacheableF & ~SelIROM & ~IFUFaultF ? IFURWF : '0;
+      logic ICachePrefetchBusyUnused;
       cache #(.P(P), .PA_BITS(P.PA_BITS), .LINELEN(P.ICACHE_LINELENINBITS),
               .NUMSETS(P.ICACHE_WAYSIZEINBYTES*8/P.ICACHE_LINELENINBITS),
               .OFFSETLEN(OFFSETLEN), .SETLEN(SETLEN),
               .NUMWAYS(P.ICACHE_NUMWAYS), .LOGBWPL(AHBWLOGBWPL), .WORDLEN(32), .MUXINTERVAL(16), .READ_ONLY_CACHE(1))
       icache(.clk, .reset, .FlushStage(FlushD), .Stall(GatedStallD),
              .FetchBuffer, .CacheBusAck(ICacheBusAck),
-             .CacheBusAdr(ICacheBusAdr), .CacheStall(ICacheStallF),
+             .CacheBusAdr(ICacheBusAdr), .PrefetchBusy(ICachePrefetchBusyUnused), .CacheStall(ICacheStallF),
              .CacheBusRW,
              .ReadDataWord(ICacheInstrF),
              .SelHPTW('0),

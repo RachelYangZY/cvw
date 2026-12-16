@@ -239,7 +239,8 @@ module lsu import cvw::*; #(parameter cvw_t P) (
   assign CommittedM = SelHPTW | DCacheCommittedM | BusCommittedM | MemAccessDoneM;
   assign HoldAccessM = MemAccessDoneM & ~SelHPTW; // performed access awaiting retirement: don't re-issue it (walker accesses pass) // exclusion-tag: lsu-hold-access
   assign GatedStallW = StallW & ~SelHPTW; // exclusion-tag: lsu-gated-stall
-  assign DCacheBusStallM = DCacheStallM | LSUBusStallM;
+  logic SuppressBusStallForPrefetch;                             // X9: set inside the D$ generate
+  assign DCacheBusStallM = DCacheStallM | (LSUBusStallM & ~SuppressBusStallForPrefetch);
   assign CacheBusHPTWStall = DCacheBusStallM | HPTWStall;
   assign LSUStallM = CacheBusHPTWStall | SpillStallM;
 
@@ -354,9 +355,12 @@ module lsu import cvw::*; #(parameter cvw_t P) (
       localparam                     OFFSETLEN = $clog2(LINEBYTELEN);                     // Number of bits in offset field
       localparam                     SETLEN = $clog2(P.DCACHE_WAYSIZEINBYTES*8/LINELEN);  // Number of set bits
 
+      logic DCachePrefetchBusy;
+      assign SuppressBusStallForPrefetch = P.DSTREAM_SUPPORTED & DCachePrefetchBusy & ~(|CacheRWM);
       cache #(.P(P), .PA_BITS(P.PA_BITS), .LINELEN(P.DCACHE_LINELENINBITS), .NUMSETS(P.DCACHE_WAYSIZEINBYTES*8/LINELEN),
               .OFFSETLEN(OFFSETLEN), .SETLEN(SETLEN),
-              .NUMWAYS(P.DCACHE_NUMWAYS), .LOGBWPL(LLENLOGBWPL), .WORDLEN(CACHEWORDLEN), .MUXINTERVAL(P.LLEN), .READ_ONLY_CACHE(0)) dcache(
+              .NUMWAYS(P.DCACHE_NUMWAYS), .LOGBWPL(LLENLOGBWPL), .WORDLEN(CACHEWORDLEN), .MUXINTERVAL(P.LLEN), .READ_ONLY_CACHE(0),
+              .STREAM_PREFETCH(P.DSTREAM_SUPPORTED)) dcache(
         .clk, .reset, .Stall(GatedStallW & ~SelSpillE), .SelBusBeat, .FlushStage(LSUFlushW),
         .CacheRW(CacheRWM),
         .FlushCache(FlushDCache), .NextSet(IEUAdrExtE[OFFSETLEN+SETLEN-1:0]), .PAdr(PAdrM),
@@ -366,7 +370,8 @@ module lsu import cvw::*; #(parameter cvw_t P) (
         .CacheCommitted(DCacheCommittedM),
         .CacheBusAdr(DCacheBusAdr), .ReadDataWord(DCacheReadDataWordM),
         .FetchBuffer, .CacheBusRW(CacheBusRW),
-        .CacheBusAck(DCacheBusAck), .InvalidateCache(1'b0), .InvalidateFlushStage(LSUFlushW), .CMOpM(CacheCMOpM));
+        .CacheBusAck(DCacheBusAck), .InvalidateCache(1'b0), .InvalidateFlushStage(LSUFlushW), .CMOpM(CacheCMOpM),
+        .PrefetchBusy(DCachePrefetchBusy));
 
       ahbcacheinterface #(.P(P), .BEATSPERLINE(BEATSPERLINE), .AHBWLOGBWPL(AHBWLOGBWPL), .LINELEN(LINELEN), .LLENPOVERAHBW(LLENPOVERAHBW), .READ_ONLY_CACHE(0)) ahbcacheinterface(
         .HCLK(clk), .HRESETn(~reset), .Flush(LSUFlushW),
@@ -382,6 +387,7 @@ module lsu import cvw::*; #(parameter cvw_t P) (
                                     .d2({{P.LLEN-P.XLEN{1'b0}}, DTIMReadDataWordM[P.XLEN-1:0]}),
                                     .s({SelDTIM, ~(CacheableOrFlushCacheM)}), .y(ReadDataWordMuxM));
     end else begin : passthrough // No Cache, use simple ahbinterface instead of ahbcacheinterface
+      assign SuppressBusStallForPrefetch = 1'b0;
       logic [1:0] BusRW;                    // Non-DTIM memory access, ignore cacheableM
       logic [P.XLEN-1:0] FetchBuffer;
       assign BusRW = (~SelDTIM & ~HoldAccessM) ? LSURWM : 0;
@@ -405,6 +411,7 @@ module lsu import cvw::*; #(parameter cvw_t P) (
     assign DCacheReadDataWordM = '0;
     assign ReadDataWordMuxM = DTIMReadDataWordM;
     assign {LSUBusStallM, BusCommittedM} = '0;
+    assign SuppressBusStallForPrefetch = 1'b0;
     assign {DCacheMiss, DCacheAccess} = '0;
     assign {DCacheStallM, DCacheCommittedM} = '0;
   end

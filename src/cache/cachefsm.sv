@@ -3,6 +3,7 @@
 //
 // Written:  Rose Thompson rose@rosethompson.net 25 August 2021
 // Modified: David Harris, Alec Vercruysse, Limnanthes Serafini, Haiqua Ghaffar
+//           Course project X9: STREAM_PREFETCH next-line D$ prefetch states
 //
 // Purpose: Cache controller state machine.
 //
@@ -16,7 +17,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 ////////////////////////////////////////////////////////////////////////////////////////////////
 
-module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
+module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0, parameter STREAM_PREFETCH = 0) (
   input  logic       clk,
   input  logic       reset,
   // hazard and privilege unit
@@ -56,7 +57,16 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
   output logic       FlushWayCntEn,     // Enable the way counter during a flush
   output logic       FlushCntRst,       // Reset both flush counters
   output logic       SelFetchBuffer,    // Bypass the SRAM for a load hit by directly using the read data from the ahbcacheinterface's FetchBuffer
-  output logic       CacheEn            // Enable the cache memory arrays.  Disable hold read data constant
+  output logic       CacheEn,           // Enable the cache memory arrays.  Disable hold read data constant
+  // X9 stream prefetch
+  input  logic       PrefetchPending,   // dstream has a line to fetch
+  output logic       PrefetchSel,       // use PrefetchAdr as the cache address
+  output logic       PrefetchBusy,      // prefetch bus op in flight (LSU gates BusStall)
+  output logic       PrefetchIssue,     // accepted a pending prefetch this cycle
+  output logic       PrefetchDone,      // prefetch finished or was skipped
+  output logic       LoadAccess,        // demand load in ACCESS (for dstream)
+  output logic       LoadMissOut,       // that load missed
+  output logic       LoadHitOut         // that load hit
 );
 
   logic              resetDelay;
@@ -66,16 +76,20 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
   logic              CMOWriteback;
   logic              CMOZeroNoEviction;
   logic              StallConditions;
+  logic              DemandConflict;
+  logic              PrefetchIdleStart;
+  logic              LoadMiss;
 
-  typedef enum logic [3:0] {STATE_ACCESS, // hit states
-                           // miss states
+  typedef enum logic [3:0] {STATE_ACCESS,
                            STATE_FETCH,
                            STATE_WRITEBACK,
                            STATE_WRITE_LINE,
-                           STATE_ADDRESS_SETUP,  // required for back to back reads. structural hazard on writing SRAM
-                           // flush cache
+                           STATE_ADDRESS_SETUP,
                            STATE_FLUSH,
-                           STATE_FLUSH_WRITEBACK
+                           STATE_FLUSH_WRITEBACK,
+                           STATE_PREFETCH_PROBE,
+                           STATE_PREFETCH_FETCH,
+                           STATE_PREFETCH_WRITE
                            } statetype;
 
   statetype CurrState, NextState;
@@ -88,6 +102,10 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
   assign CMOWriteback = ((CMOpM[CMO_CLEAN] | CMOpM[CMO_FLUSH]) & Hit & HitLineDirty) | (CMOpM[CMO_ZERO] & ~Hit & LineDirty);
 
   assign FlushFlag = FlushAdrFlag & FlushWayFlag;
+  assign LoadMiss = (CacheRW[1]) & ~Hit & ~InvalidateCache; // exclusion-tag: cache AnyMiss
+  assign LoadAccess = (CurrState == STATE_ACCESS) & CacheRW[1] & ~FlushStage;
+  assign LoadMissOut = LoadAccess & ~Hit & ~InvalidateCache;
+  assign LoadHitOut  = LoadAccess & Hit;
 
   // outputs for the performance counters.
   assign CacheAccess = (|CacheRW) & ((CurrState == STATE_ACCESS & ~Stall & ~FlushStage) | (CurrState == STATE_ADDRESS_SETUP & ~Stall & ~FlushStage)); // exclusion-tag: icache CacheW
@@ -101,6 +119,9 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
     if (reset | FlushStage)    CurrState <= STATE_ACCESS;
     else CurrState <= NextState;
 
+  assign DemandConflict = (|CacheRW) | FlushCache | (|CMOpM);
+  assign PrefetchIdleStart = STREAM_PREFETCH & PrefetchPending & ~DemandConflict & ~Stall & ~InvalidateCache;
+
   always_comb begin
     NextState = STATE_ACCESS;
     case (CurrState)                                                                                        // exclusion-tag: icache state-case
@@ -109,6 +130,7 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
                              else if (AnyMiss & (READ_ONLY_CACHE | ~LineDirty))    NextState = STATE_FETCH;           // exclusion-tag: icache FETCHStatement
                              else if ((AnyMiss | CMOWriteback) & ~READ_ONLY_CACHE) NextState = STATE_WRITEBACK;       // exclusion-tag: icache WRITEBACKStatement
                              else if ((|CMOpM) & ~CMOWriteback)                    NextState = STATE_ADDRESS_SETUP;   // any CMO without dirty writeback: stall and re-read SRAM next cycle
+                             else if (PrefetchIdleStart)                           NextState = STATE_PREFETCH_PROBE;
                              else                                                  NextState = STATE_ACCESS;
       STATE_FETCH:           if (CacheBusAck)                                      NextState = STATE_WRITE_LINE;
                              else                                                  NextState = STATE_FETCH;
@@ -127,39 +149,69 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
                              else if (CacheBusAck)                                 NextState = STATE_ADDRESS_SETUP;
                              else                                                  NextState = STATE_FLUSH_WRITEBACK; // exclusion-tag: cachefsm-flush-writeback-wait
       // exclusion-tag-end: icache case
+      // X9: next-line prefetch. No CacheStall unless a demand access arrives (then wait for the fill).
+      STATE_PREFETCH_PROBE:  if (~STREAM_PREFETCH)                                 NextState = STATE_ACCESS;
+                             else if (DemandConflict)                              NextState = STATE_ACCESS; // cancel; demand wins
+                             else if (Hit | LineDirty)                             NextState = STATE_ACCESS; // already present, or skip dirty victim
+                             else                                                  NextState = STATE_PREFETCH_FETCH;
+      STATE_PREFETCH_FETCH:  if (~STREAM_PREFETCH)                                 NextState = STATE_ACCESS;
+                             else if (CacheBusAck)                                 NextState = STATE_PREFETCH_WRITE;
+                             else                                                  NextState = STATE_PREFETCH_FETCH;
+      STATE_PREFETCH_WRITE:                                                        NextState = STATE_ADDRESS_SETUP;
       default:                                                                     NextState = STATE_ACCESS;
     endcase
   end
 
+  assign PrefetchIssue = STREAM_PREFETCH & (CurrState == STATE_ACCESS) & (NextState == STATE_PREFETCH_PROBE);
+  assign PrefetchDone  = STREAM_PREFETCH & (
+                           ((CurrState == STATE_PREFETCH_PROBE) & (NextState == STATE_ACCESS)) | // cancel / hit / dirty skip
+                           (CurrState == STATE_PREFETCH_WRITE));
+  assign PrefetchSel   = STREAM_PREFETCH & (
+                           (CurrState == STATE_PREFETCH_PROBE) |
+                           (CurrState == STATE_PREFETCH_FETCH) |
+                           (CurrState == STATE_PREFETCH_WRITE));
+  assign PrefetchBusy  = STREAM_PREFETCH & (
+                           (CurrState == STATE_PREFETCH_PROBE) |
+                           (CurrState == STATE_PREFETCH_FETCH) |
+                           (CurrState == STATE_PREFETCH_WRITE));
+
   // Signals back to the CPU
-  assign CacheCommitted = (CurrState != STATE_ACCESS) & ~(READ_ONLY_CACHE & (CurrState == STATE_ADDRESS_SETUP));
+  assign CacheCommitted = (CurrState != STATE_ACCESS) & ~(READ_ONLY_CACHE & (CurrState == STATE_ADDRESS_SETUP))
+                          & ~(STREAM_PREFETCH & PrefetchBusy & ~DemandConflict); // prefetch alone is interruptible
   assign StallConditions = FlushCache | AnyMiss | (|CMOpM);                            // exclusion-tag: icache FlushCache
   assign CacheStall = (CurrState == STATE_ACCESS & StallConditions) | // exclusion-tag: icache StallStates
                       (CurrState == STATE_FETCH) |
                       (CurrState == STATE_WRITEBACK) |
                       (CurrState == STATE_WRITE_LINE) |  // this cycle writes the sram, must keep stalling so the next cycle can read the next hit/miss unless it's a write.
                       (CurrState == STATE_FLUSH) |
-                      (CurrState == STATE_FLUSH_WRITEBACK);
+                      (CurrState == STATE_FLUSH_WRITEBACK) |
+                      (STREAM_PREFETCH & PrefetchBusy & DemandConflict);
   // write enables internal to cache
   assign SetValid = CurrState == STATE_WRITE_LINE |
+                    (CurrState == STATE_PREFETCH_WRITE) |
                     (CurrState == STATE_ACCESS & CMOZeroNoEviction) |
                     (CurrState == STATE_WRITEBACK & CacheBusAck & CMOpM[CMO_ZERO]);
   assign ClearValid = (CurrState == STATE_ACCESS & (CMOpM[CMO_INVAL] | (CMOpM[CMO_FLUSH] & ~HitLineDirty))) |
                       (CurrState == STATE_WRITEBACK & CMOpM[CMO_FLUSH] & CacheBusAck);
   assign LRUWriteEn = (((CurrState == STATE_ACCESS & (AnyHit | CMOZeroNoEviction)) |
-                       (CurrState == STATE_WRITE_LINE)) & ~FlushStage) |
+                       (CurrState == STATE_WRITE_LINE) |
+                       (CurrState == STATE_PREFETCH_WRITE)) & ~FlushStage) |
                       (CurrState == STATE_WRITEBACK & CMOpM[CMO_ZERO] & CacheBusAck);
   // exclusion-tag-start: icache flushdirtycontrols
   assign SetDirty = (CurrState == STATE_ACCESS & (AnyUpdateHit | CMOZeroNoEviction)) |         // exclusion-tag: icache SetDirty
                     (CurrState == STATE_WRITE_LINE & (CacheRW[0])) |
                     (CurrState == STATE_WRITEBACK & (CMOpM[CMO_ZERO] & CacheBusAck));
   assign ClearDirty = (CurrState == STATE_WRITE_LINE & ~(CacheRW[0])) |   // exclusion-tag: icache ClearDirty
+                      (CurrState == STATE_PREFETCH_WRITE) |
                       (CurrState == STATE_FLUSH & LineDirty) | // This is wrong in a multicore snoop cache protocol.  Dirty must be cleared concurrently and atomically with writeback.  For single core cannot clear after writeback on bus ack and change flushadr.  Clears the wrong set.
   // Flush and eviction controls
                       CurrState == STATE_WRITEBACK & (CMOpM[CMO_CLEAN] | CMOpM[CMO_FLUSH]) & CacheBusAck;
   assign SelVictim = (CurrState == STATE_WRITEBACK & ((~CacheBusAck & ~(CMOpM[CMO_CLEAN] | CMOpM[CMO_FLUSH])) | (CacheBusAck & CMOpM[CMO_ZERO]))) |
                      (CurrState == STATE_ACCESS & ((AnyMiss & LineDirty) | (CMOZeroNoEviction & ~Hit))) |
-                     (CurrState == STATE_WRITE_LINE);
+                     (CurrState == STATE_WRITE_LINE) |
+                     (CurrState == STATE_PREFETCH_PROBE) |
+                     (CurrState == STATE_PREFETCH_FETCH) |
+                     (CurrState == STATE_PREFETCH_WRITE);
   assign SelWriteback = (CurrState == STATE_WRITEBACK & (CMOpM[CMO_CLEAN] | CMOpM[CMO_FLUSH] | ~CacheBusAck)) | // exclusion-tag: cachefsm-sel-writeback
                         (CurrState == STATE_ACCESS & AnyMiss & LineDirty);
   // coverage off -item e 1 -fecexprrow 1
@@ -174,10 +226,8 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
   // Bus interface controls
   assign CacheBusRW[1] = (CurrState == STATE_ACCESS & AnyMiss & ~LineDirty) | // exclusion-tag: icache CacheBusRCauses
                          (CurrState == STATE_FETCH & ~CacheBusAck) |
-                         (CurrState == STATE_WRITEBACK & CacheBusAck & ~(|CMOpM));
-
-  logic LoadMiss;
-  assign LoadMiss = (CacheRW[1]) & ~Hit & ~InvalidateCache; // exclusion-tag: cache AnyMiss
+                         (CurrState == STATE_WRITEBACK & CacheBusAck & ~(|CMOpM)) |
+                         (CurrState == STATE_PREFETCH_FETCH & ~CacheBusAck);
 
   assign CacheBusRW[0] = (CurrState == STATE_ACCESS & LoadMiss & LineDirty) | // exclusion-tag: icache CacheBusW
                          (CurrState == STATE_WRITEBACK & ~CacheBusAck) |
@@ -188,13 +238,16 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
                       (CurrState == STATE_FETCH) |
                       (CurrState == STATE_WRITEBACK) |
                       (CurrState == STATE_WRITE_LINE) |
+                      PrefetchSel |
                       resetDelay;
   assign SelAdrTag = (CurrState == STATE_ACCESS & (AnyMiss | (|CMOpM))) | // exclusion-tag: icache SelAdrTag // changes if store delay hazard removed
                      (CurrState == STATE_FETCH) |
                      (CurrState == STATE_WRITEBACK) |
                      (CurrState == STATE_WRITE_LINE) |
+                     PrefetchSel |
                      resetDelay;
-  assign SelFetchBuffer = CurrState == STATE_WRITE_LINE | CurrState == STATE_ADDRESS_SETUP;
-  assign CacheEn = (~Stall | StallConditions) | (CurrState != STATE_ACCESS) | reset | InvalidateCache; // exclusion-tag: dcache CacheEn
+  assign SelFetchBuffer = CurrState == STATE_WRITE_LINE | CurrState == STATE_ADDRESS_SETUP |
+                          CurrState == STATE_PREFETCH_WRITE;
+  assign CacheEn = (~Stall | StallConditions) | (CurrState != STATE_ACCESS) | reset | InvalidateCache | PrefetchSel; // exclusion-tag: dcache CacheEn
 
 endmodule // cachefsm

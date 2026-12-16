@@ -157,7 +157,9 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0, parameter STREAM
       STATE_PREFETCH_FETCH:  if (~STREAM_PREFETCH)                                 NextState = STATE_ACCESS;
                              else if (CacheBusAck)                                 NextState = STATE_PREFETCH_WRITE;
                              else                                                  NextState = STATE_PREFETCH_FETCH;
-      STATE_PREFETCH_WRITE:                                                        NextState = STATE_ADDRESS_SETUP;
+      // Go to ACCESS, not ADDRESS_SETUP: ADDRESS_SETUP early-returns FetchBuffer at PAdr, which is
+      // correct after a demand miss fill but would hand the prefetched line to a waiting demand load.
+      STATE_PREFETCH_WRITE:                                                        NextState = STATE_ACCESS;
       default:                                                                     NextState = STATE_ACCESS;
     endcase
   end
@@ -176,8 +178,10 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0, parameter STREAM
                            (CurrState == STATE_PREFETCH_WRITE));
 
   // Signals back to the CPU
+  // Idle prefetch keeps CacheCommitted low so MemAccessPerformedM does not spuriously fire while the
+  // CPU continues; a demand conflict raises committed via PrefetchBusy & DemandConflict (stall path).
   assign CacheCommitted = (CurrState != STATE_ACCESS) & ~(READ_ONLY_CACHE & (CurrState == STATE_ADDRESS_SETUP))
-                          & ~(STREAM_PREFETCH & PrefetchBusy & ~DemandConflict); // prefetch alone is interruptible
+                          & ~(STREAM_PREFETCH & PrefetchBusy & ~DemandConflict);
   assign StallConditions = FlushCache | AnyMiss | (|CMOpM);                            // exclusion-tag: icache FlushCache
   assign CacheStall = (CurrState == STATE_ACCESS & StallConditions) | // exclusion-tag: icache StallStates
                       (CurrState == STATE_FETCH) |
@@ -246,8 +250,7 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0, parameter STREAM
                      (CurrState == STATE_WRITE_LINE) |
                      PrefetchSel |
                      resetDelay;
-  assign SelFetchBuffer = CurrState == STATE_WRITE_LINE | CurrState == STATE_ADDRESS_SETUP |
-                          CurrState == STATE_PREFETCH_WRITE;
+  assign SelFetchBuffer = CurrState == STATE_WRITE_LINE | CurrState == STATE_ADDRESS_SETUP;
   assign CacheEn = (~Stall | StallConditions) | (CurrState != STATE_ACCESS) | reset | InvalidateCache | PrefetchSel; // exclusion-tag: dcache CacheEn
 
 endmodule // cachefsm

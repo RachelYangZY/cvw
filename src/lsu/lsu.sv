@@ -356,7 +356,11 @@ module lsu import cvw::*; #(parameter cvw_t P) (
       localparam                     SETLEN = $clog2(P.DCACHE_WAYSIZEINBYTES*8/LINELEN);  // Number of set bits
 
       logic DCachePrefetchBusy;
+      logic CacheableForPrefetchBus; // force AHB cacheable mux while prefetch owns the bus
       assign SuppressBusStallForPrefetch = P.DSTREAM_SUPPORTED & DCachePrefetchBusy & ~(|CacheRWM);
+      // Idle prefetch runs with CacheRW=0, so CacheableM is often 0 (ALU in M). Without this,
+      // ahbcacheinterface selects PAdr/Size instead of CacheBusAdr/full-width and fills the wrong data.
+      assign CacheableForPrefetchBus = CacheableOrFlushCacheM | (P.DSTREAM_SUPPORTED & DCachePrefetchBusy);
       cache #(.P(P), .PA_BITS(P.PA_BITS), .LINELEN(P.DCACHE_LINELENINBITS), .NUMSETS(P.DCACHE_WAYSIZEINBYTES*8/LINELEN),
               .OFFSETLEN(OFFSETLEN), .SETLEN(SETLEN),
               .NUMWAYS(P.DCACHE_NUMWAYS), .LOGBWPL(LLENLOGBWPL), .WORDLEN(CACHEWORDLEN), .MUXINTERVAL(P.LLEN), .READ_ONLY_CACHE(0),
@@ -378,9 +382,10 @@ module lsu import cvw::*; #(parameter cvw_t P) (
         .HRDATA, .HWDATA(LSUHWDATA), .HWSTRB(LSUHWSTRB),
         .HSIZE(LSUHSIZE), .HBURST(LSUHBURST), .HTRANS(LSUHTRANS), .HWRITE(LSUHWRITE), .HREADY(LSUHREADY),
         .BeatCount, .SelBusBeat, .CacheReadDataWordM(DCacheReadDataWordM[P.LLEN-1:0]), .WriteDataM(LSUWriteDataM),
-        .Size(LSUSizeM), .HADDR(LSUHADDR), .CacheBusAdr(DCacheBusAdr), .CacheBusRW, .BusAtomic, .BusCMOZero, .CacheableOrFlushCacheM,
+        .Size(LSUSizeM), .HADDR(LSUHADDR), .CacheBusAdr(DCacheBusAdr), .CacheBusRW, .BusAtomic, .BusCMOZero,
+        .CacheableOrFlushCacheM(CacheableForPrefetchBus),
         .CacheBusAck(DCacheBusAck), .FetchBuffer, .PAdr(PAdrM),
-        .Cacheable(CacheableOrFlushCacheM), .BusRW, .Stall(GatedStallW),
+        .Cacheable(CacheableForPrefetchBus), .BusRW, .Stall(GatedStallW),
         .BusStall(LSUBusStallM), .BusCommitted(BusCommittedM));
 
       mux3 #(P.LLEN) UnCachedDataMux(.d0(DCacheReadDataWordSpillM), .d1({LLENPOVERAHBW{FetchBuffer[P.XLEN-1:0]}}),

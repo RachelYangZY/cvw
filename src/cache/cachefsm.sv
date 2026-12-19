@@ -91,7 +91,11 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0, parameter STREAM
                            STATE_PREFETCH_PROBE,   // drive PrefetchAdr into tag/data arrays
                            STATE_PREFETCH_CHECK,   // Hit/Dirty valid for that set (1-cycle RAM latency)
                            STATE_PREFETCH_FETCH,
-                           STATE_PREFETCH_WRITE
+                           STATE_PREFETCH_WRITE,
+                           // Re-read demand PAdr for one cycle after PrefetchSel drops. Tag/data RAMs
+                           // are synchronous: the first cycle with EffPAdr=PAdr still outputs the
+                           // prefetch set, so Hit can false-match and return the wrong line.
+                           STATE_PREFETCH_RECOVER
                            } statetype;
 
   statetype CurrState, NextState;
@@ -157,32 +161,36 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0, parameter STREAM
                              else                                                  NextState = STATE_FLUSH_WRITEBACK; // exclusion-tag: cachefsm-flush-writeback-wait
       // exclusion-tag-end: icache case
       // X9: next-line prefetch. Tag/valid are registered (1-cycle latency): PROBE selects
-      // PrefetchAdr, CHECK samples Hit/LineDirty. Install with PREFETCH_WRITE then ACCESS —
-      // not ADDRESS_SETUP (that early-returns FetchBuffer at demand PAdr).
-      STATE_PREFETCH_PROBE:  if (~STREAM_PREFETCH | DemandConflict)                 NextState = STATE_ACCESS;
+      // PrefetchAdr, CHECK samples Hit/LineDirty. Install with PREFETCH_WRITE, then RECOVER
+      // (re-read PAdr) — not ADDRESS_SETUP (that early-returns FetchBuffer at demand PAdr).
+      STATE_PREFETCH_PROBE:  if (~STREAM_PREFETCH)                                 NextState = STATE_ACCESS;
+                             else if (DemandConflict)                              NextState = STATE_PREFETCH_RECOVER;
                              else                                                  NextState = STATE_PREFETCH_CHECK;
-      STATE_PREFETCH_CHECK:  if (~STREAM_PREFETCH | DemandConflict)                 NextState = STATE_ACCESS;
+      STATE_PREFETCH_CHECK:  if (~STREAM_PREFETCH)                                 NextState = STATE_ACCESS;
+                             else if (DemandConflict)                              NextState = STATE_PREFETCH_RECOVER;
                              else if (Hit | LineDirty)                             NextState = STATE_ACCESS; // present, or skip dirty victim
                              else                                                  NextState = STATE_PREFETCH_FETCH;
       STATE_PREFETCH_FETCH:  if (~STREAM_PREFETCH)                                 NextState = STATE_ACCESS;
                              else if (CacheBusAck)                                 NextState = STATE_PREFETCH_WRITE;
                              else                                                  NextState = STATE_PREFETCH_FETCH;
-      STATE_PREFETCH_WRITE:                                                        NextState = STATE_ACCESS;
+      STATE_PREFETCH_WRITE:                                                        NextState = STATE_PREFETCH_RECOVER;
+      STATE_PREFETCH_RECOVER:                                                      NextState = STATE_ACCESS;
       default:                                                                     NextState = STATE_ACCESS;
     endcase
   end
 
   assign PrefetchIssue = STREAM_PREFETCH & (CurrState == STATE_ACCESS) & (NextState == STATE_PREFETCH_PROBE);
   assign PrefetchDone  = STREAM_PREFETCH & (
-                           ((CurrState == STATE_PREFETCH_PROBE) & (NextState == STATE_ACCESS)) |
                            ((CurrState == STATE_PREFETCH_CHECK) & (NextState == STATE_ACCESS)) |
-                           (CurrState == STATE_PREFETCH_WRITE));
+                           (CurrState == STATE_PREFETCH_WRITE) |
+                           (CurrState == STATE_PREFETCH_RECOVER));
   assign PrefetchSel   = STREAM_PREFETCH & (
                            (CurrState == STATE_PREFETCH_PROBE) |
                            (CurrState == STATE_PREFETCH_CHECK) |
                            (CurrState == STATE_PREFETCH_FETCH) |
                            (CurrState == STATE_PREFETCH_WRITE));
-  assign PrefetchBusy  = PrefetchSel;
+  // Busy covers RECOVER so a waiting demand stays stalled until Hit is for PAdr.
+  assign PrefetchBusy  = PrefetchSel | (STREAM_PREFETCH & (CurrState == STATE_PREFETCH_RECOVER));
 
   // Idle prefetch is not a demand mem op: keep CacheCommitted low so the pipeline can flush.
   // PrefetchBusHold + LSU gating of AHB Flush keep the bus fill coherent.
@@ -195,7 +203,8 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0, parameter STREAM
                       (CurrState == STATE_WRITE_LINE) |
                       (CurrState == STATE_FLUSH) |
                       (CurrState == STATE_FLUSH_WRITEBACK) |
-                      (STREAM_PREFETCH & PrefetchBusy & DemandConflict);
+                      (STREAM_PREFETCH & (CurrState == STATE_PREFETCH_RECOVER)) |
+                      (STREAM_PREFETCH & PrefetchSel & DemandConflict);
   // write enables internal to cache
   assign SetValid = CurrState == STATE_WRITE_LINE |
                     (CurrState == STATE_PREFETCH_WRITE) |
@@ -249,14 +258,17 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0, parameter STREAM
                       (CurrState == STATE_WRITEBACK) |
                       (CurrState == STATE_WRITE_LINE) |
                       PrefetchSel |
+                      (STREAM_PREFETCH & (CurrState == STATE_PREFETCH_RECOVER)) |
                       resetDelay;
   assign SelAdrTag = (CurrState == STATE_ACCESS & (AnyMiss | (|CMOpM))) | // exclusion-tag: icache SelAdrTag // changes if store delay hazard removed
                      (CurrState == STATE_FETCH) |
                      (CurrState == STATE_WRITEBACK) |
                      (CurrState == STATE_WRITE_LINE) |
                      PrefetchSel |
+                     (STREAM_PREFETCH & (CurrState == STATE_PREFETCH_RECOVER)) |
                      resetDelay;
   assign SelFetchBuffer = CurrState == STATE_WRITE_LINE | CurrState == STATE_ADDRESS_SETUP;
-  assign CacheEn = (~Stall | StallConditions) | (CurrState != STATE_ACCESS) | reset | InvalidateCache | PrefetchSel; // exclusion-tag: dcache CacheEn
+  assign CacheEn = (~Stall | StallConditions) | (CurrState != STATE_ACCESS) | reset | InvalidateCache | PrefetchSel |
+                   (STREAM_PREFETCH & (CurrState == STATE_PREFETCH_RECOVER)); // exclusion-tag: dcache CacheEn
 
 endmodule // cachefsm

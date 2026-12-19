@@ -981,6 +981,52 @@ module testbench;
     end
     if (x9errs >= 10) begin $display("X9CHECK stopping after %0d mismatches", x9errs); $finish; end
   end
+
+  // Shadow memory: committed stores update it; committed cacheable loads must match it.
+  logic [63:0] x9shadow [longint];
+  logic [3:0]  x9hist [16];
+  longint      x9cyc = 0;
+  function automatic logic [63:0] x9word(input longint w);
+    if (!x9shadow.exists(w)) x9shadow[w] = dut.uncoregen.uncore.ram.ram.memory.ram.RAM[w];
+    return x9shadow[w];
+  endfunction
+  always @(posedge clk) if (~reset) begin
+    x9cyc++;
+    for (int i = 15; i > 0; i--) x9hist[i] = x9hist[i-1];
+    x9hist[0] = dut.core.lsu.bus.dcache.dcache.cachefsm.CurrState;
+    if (dut.core.InstrValidM & ~dut.core.StallW & ~dut.core.FlushW &
+        dut.core.lsu.PAdrM >= P.UNCORE_RAM_BASE && dut.core.lsu.PAdrM <= P.UNCORE_RAM_BASE + P.UNCORE_RAM_RANGE) begin
+      longint w;
+      logic [63:0] cur, exp, sh;
+      int off;
+      w = (dut.core.lsu.PAdrM - P.UNCORE_RAM_BASE) >> 3;
+      off = dut.core.lsu.PAdrM[2:0];
+      cur = x9word(w);
+      if (dut.core.lsu.MemRWM[1]) begin
+        sh = cur >> (8*off);
+        case (dut.core.lsu.Funct3M)
+          3'd0: exp = {{56{sh[7]}},  sh[7:0]};
+          3'd1: exp = {{48{sh[15]}}, sh[15:0]};
+          3'd2: exp = {{32{sh[31]}}, sh[31:0]};
+          3'd4: exp = {56'b0, sh[7:0]};
+          3'd5: exp = {48'b0, sh[15:0]};
+          3'd6: exp = {32'b0, sh[31:0]};
+          default: exp = sh;
+        endcase
+        if (dut.core.lsu.ReadDataSelM[63:0] !== exp) begin
+          x9errs++;
+          $display("X9CHECK %0t cyc=%0d LOAD mismatch PCM=%h adr=%h f3=%0d got=%h exp=%h pfbusy=%b hist(new..old)=%p",
+            $time, x9cyc, dut.core.PCM, dut.core.lsu.PAdrM, dut.core.lsu.Funct3M, dut.core.lsu.ReadDataSelM[63:0], exp,
+            dut.core.lsu.DCachePrefetchBusy, x9hist);
+        end
+      end
+      if (dut.core.lsu.MemRWM[0]) begin
+        for (int b = 0; b < 8; b++)
+          if (dut.core.lsu.ByteMaskM[b]) cur[8*b +: 8] = dut.core.lsu.LSUWriteDataM[8*b +: 8];
+        x9shadow[w] = cur;
+      end
+    end
+  end
 `endif
 
   /* verilator lint_on WIDTHTRUNC */

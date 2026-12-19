@@ -1021,6 +1021,15 @@ module testbench;
         dut.core.lsu.bus.dcache.dcache.HitWay, dut.core.lsu.PAdrM, dut.core.PCM, x9hist);
     end
   end
+  always @(posedge clk) if (~reset && x9cyc >= 9165090 && x9cyc <= 9165232)
+    $display("X9TR cyc=%0d st=%0d rw=%b stall=%b en=%b hit=%b hw=%b vw=%b sd=%0d st=%0d adr=%h pf=%h tag3=%h tag0=%h ad3=%0d pc=%h v=%b sv=%b busack=%b",
+      x9cyc, dut.core.lsu.bus.dcache.dcache.cachefsm.CurrState, dut.core.lsu.bus.dcache.dcache.CacheRW,
+      dut.core.lsu.bus.dcache.dcache.Stall, dut.core.lsu.bus.dcache.dcache.CacheEn,
+      dut.core.lsu.bus.dcache.dcache.Hit, dut.core.lsu.bus.dcache.dcache.HitWay, dut.core.lsu.bus.dcache.dcache.ValidWay,
+      dut.core.lsu.bus.dcache.dcache.CacheSetData, dut.core.lsu.bus.dcache.dcache.CacheSetTag,
+      dut.core.lsu.bus.dcache.dcache.PAdr, dut.core.lsu.bus.dcache.dcache.PrefetchAdr,
+      `X9W(3).ReadTag, `X9W(0).ReadTag, `X9W(3).CacheTagMem.ram.addrd, dut.core.PCM, dut.core.InstrValidM,
+      x9sv, dut.core.lsu.bus.dcache.dcache.CacheBusAck);
   `undef X9W
 
   // Shadow memory: committed stores update it; committed cacheable loads must match it.

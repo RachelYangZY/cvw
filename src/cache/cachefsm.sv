@@ -79,6 +79,7 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0, parameter STREAM
   logic              DemandConflict;
   logic              PrefetchIdleStart;
   logic              LoadMiss;
+  logic              PrefetchBusHold;
 
   typedef enum logic [3:0] {STATE_ACCESS,
                            STATE_FETCH,
@@ -116,9 +117,7 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0, parameter STREAM
   // points to the correct address, but PCF is the reset vector.  Read from PAdr for one cycle.
   flop #(1) resetDelayReg(.clk, .d(reset), .q(resetDelay));
 
-  // Idle prefetch keeps CacheCommitted low so the pipeline may flush; do not abandon an
-  // in-flight prefetch bus fill on FlushStage (would desync the AHB data beat / FetchBuffer).
-  logic PrefetchBusHold;
+  // Do not abandon an in-flight prefetch bus fill on FlushStage (AHB Flush is gated in the LSU).
   assign PrefetchBusHold = STREAM_PREFETCH &
                            ((CurrState == STATE_PREFETCH_FETCH) | (CurrState == STATE_PREFETCH_WRITE));
 
@@ -157,17 +156,16 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0, parameter STREAM
                              else if (CacheBusAck)                                 NextState = STATE_ADDRESS_SETUP;
                              else                                                  NextState = STATE_FLUSH_WRITEBACK; // exclusion-tag: cachefsm-flush-writeback-wait
       // exclusion-tag-end: icache case
-      // X9: next-line prefetch. Tag/valid/LRU for a new set are registered (1-cycle latency), so
-      // PROBE only selects PrefetchAdr; CHECK samples Hit/LineDirty. No CacheStall unless a demand
-      // access arrives mid-fill (then wait). Never go to ADDRESS_SETUP after WRITE (that early-returns
-      // FetchBuffer at PAdr and would poison a waiting demand load).
+      // X9: next-line prefetch. Tag/valid are registered (1-cycle latency): PROBE selects
+      // PrefetchAdr, CHECK samples Hit/LineDirty. Install with PREFETCH_WRITE then ACCESS —
+      // not ADDRESS_SETUP (that early-returns FetchBuffer at demand PAdr).
       STATE_PREFETCH_PROBE:  if (~STREAM_PREFETCH | DemandConflict)                 NextState = STATE_ACCESS;
                              else                                                  NextState = STATE_PREFETCH_CHECK;
-      // DEBUG: never start the bus; only probe. If PASS, AHB prefetch txn is the bug.
       STATE_PREFETCH_CHECK:  if (~STREAM_PREFETCH | DemandConflict)                 NextState = STATE_ACCESS;
-                             else                                                  NextState = STATE_ACCESS;
+                             else if (Hit | LineDirty)                             NextState = STATE_ACCESS; // present, or skip dirty victim
+                             else                                                  NextState = STATE_PREFETCH_FETCH;
       STATE_PREFETCH_FETCH:  if (~STREAM_PREFETCH)                                 NextState = STATE_ACCESS;
-                             else if (CacheBusAck)                                 NextState = STATE_ACCESS;
+                             else if (CacheBusAck)                                 NextState = STATE_PREFETCH_WRITE;
                              else                                                  NextState = STATE_PREFETCH_FETCH;
       STATE_PREFETCH_WRITE:                                                        NextState = STATE_ACCESS;
       default:                                                                     NextState = STATE_ACCESS;
@@ -178,7 +176,6 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0, parameter STREAM
   assign PrefetchDone  = STREAM_PREFETCH & (
                            ((CurrState == STATE_PREFETCH_PROBE) & (NextState == STATE_ACCESS)) |
                            ((CurrState == STATE_PREFETCH_CHECK) & (NextState == STATE_ACCESS)) |
-                           ((CurrState == STATE_PREFETCH_FETCH) & (NextState == STATE_ACCESS)) |
                            (CurrState == STATE_PREFETCH_WRITE));
   assign PrefetchSel   = STREAM_PREFETCH & (
                            (CurrState == STATE_PREFETCH_PROBE) |
@@ -187,18 +184,18 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0, parameter STREAM
                            (CurrState == STATE_PREFETCH_WRITE));
   assign PrefetchBusy  = PrefetchSel;
 
-  // Signals back to the CPU
-  // Prefetch holds CacheCommitted (with CacheStall) so FlushStage cannot abandon an in-flight fill.
-  // Blocking stall keeps MemAccessPerformedM low via DCacheBusStallM.
-  assign CacheCommitted = (CurrState != STATE_ACCESS) & ~(READ_ONLY_CACHE & (CurrState == STATE_ADDRESS_SETUP));
+  // Idle prefetch is not a demand mem op: keep CacheCommitted low so the pipeline can flush.
+  // PrefetchBusHold + LSU gating of AHB Flush keep the bus fill coherent.
+  assign CacheCommitted = (CurrState != STATE_ACCESS) & ~(READ_ONLY_CACHE & (CurrState == STATE_ADDRESS_SETUP))
+                          & ~(STREAM_PREFETCH & PrefetchBusy & ~DemandConflict);
   assign StallConditions = FlushCache | AnyMiss | (|CMOpM);                            // exclusion-tag: icache FlushCache
   assign CacheStall = (CurrState == STATE_ACCESS & StallConditions) | // exclusion-tag: icache StallStates
                       (CurrState == STATE_FETCH) |
                       (CurrState == STATE_WRITEBACK) |
-                      (CurrState == STATE_WRITE_LINE) |  // this cycle writes the sram, must keep stalling so the next cycle can read the next hit/miss unless it's a write.
+                      (CurrState == STATE_WRITE_LINE) |
                       (CurrState == STATE_FLUSH) |
                       (CurrState == STATE_FLUSH_WRITEBACK) |
-                      (STREAM_PREFETCH & PrefetchBusy); // blocking prefetch (correctness first)
+                      (STREAM_PREFETCH & PrefetchBusy & DemandConflict);
   // write enables internal to cache
   assign SetValid = CurrState == STATE_WRITE_LINE |
                     (CurrState == STATE_PREFETCH_WRITE) |
@@ -222,7 +219,7 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0, parameter STREAM
   assign SelVictim = (CurrState == STATE_WRITEBACK & ((~CacheBusAck & ~(CMOpM[CMO_CLEAN] | CMOpM[CMO_FLUSH])) | (CacheBusAck & CMOpM[CMO_ZERO]))) |
                      (CurrState == STATE_ACCESS & ((AnyMiss & LineDirty) | (CMOZeroNoEviction & ~Hit))) |
                      (CurrState == STATE_WRITE_LINE) |
-                     (CurrState == STATE_PREFETCH_CHECK) |  // LineDirty samples victim of PrefetchAdr set
+                     (CurrState == STATE_PREFETCH_CHECK) |
                      (CurrState == STATE_PREFETCH_FETCH) |
                      (CurrState == STATE_PREFETCH_WRITE);
   assign SelWriteback = (CurrState == STATE_WRITEBACK & (CMOpM[CMO_CLEAN] | CMOpM[CMO_FLUSH] | ~CacheBusAck)) | // exclusion-tag: cachefsm-sel-writeback

@@ -110,9 +110,11 @@ module buscachefsm #(
   assign FinalBeatCount = BeatCountDelayed == BeatCountThreshold[AHBWLOGBWPL-1:0];
   assign BeatCntEn = (((NextState == CACHE_WRITEBACK | NextState == CACHE_FETCH) & HREADY & ~Flush) |
                      (NextState == ADR_PHASE & |CacheBusRW & HREADY)) & ~Flush;
-  assign BeatCntReset = NextState == ADR_PHASE;
+  // Flush forces CurrState to ADR_PHASE but NextState may still be CACHE_*; clear beats explicitly
+  // or a later cache fill uses a stale BeatCount and writes the wrong words into FetchBuffer.
+  assign BeatCntReset = (NextState == ADR_PHASE) | Flush;
 
-  assign CaptureEn = (CurrState == DATA_PHASE & BusRW[1] & ~Flush) | (CurrState == CACHE_FETCH & HREADY);
+  assign CaptureEn = (CurrState == DATA_PHASE & BusRW[1] & ~Flush) | (CurrState == CACHE_FETCH & HREADY & ~Flush);
   assign CacheAccess = CurrState == CACHE_FETCH | CurrState == CACHE_WRITEBACK;
 
   // An uncached cbo.zero stalls through its final beat and retires in MEM3, like an uncached store, so the next

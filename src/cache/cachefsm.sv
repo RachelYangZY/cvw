@@ -80,6 +80,7 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0, parameter STREAM
   logic              PrefetchIdleStart;
   logic              LoadMiss;
   logic              PrefetchBusHold;
+  logic              PrefetchSelAdr;
 
   typedef enum logic [3:0] {STATE_ACCESS,
                            STATE_FETCH,
@@ -191,6 +192,14 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0, parameter STREAM
                            (CurrState == STATE_PREFETCH_WRITE));
   // Busy covers RECOVER so a waiting demand stays stalled until Hit is for PAdr.
   assign PrefetchBusy  = PrefetchSel | (STREAM_PREFETCH & (CurrState == STATE_PREFETCH_RECOVER));
+  // SRAM read address during prefetch. CHECK only consumes the PROBE read, so it reads NextSet:
+  // the pipeline keeps running, and a load/store entering M at the end of CHECK must see its own
+  // set when CHECK returns straight to ACCESS. FETCH re-reads the prefetch set before WRITE.
+  assign PrefetchSelAdr = STREAM_PREFETCH & (
+                            (CurrState == STATE_PREFETCH_PROBE) |
+                            (CurrState == STATE_PREFETCH_FETCH) |
+                            (CurrState == STATE_PREFETCH_WRITE) |
+                            (CurrState == STATE_PREFETCH_RECOVER));
 
   // Idle prefetch is not a demand mem op: keep CacheCommitted low so the pipeline can flush.
   // PrefetchBusHold + LSU gating of AHB Flush keep the bus fill coherent.
@@ -257,15 +266,13 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0, parameter STREAM
                       (CurrState == STATE_FETCH) |
                       (CurrState == STATE_WRITEBACK) |
                       (CurrState == STATE_WRITE_LINE) |
-                      PrefetchSel |
-                      (STREAM_PREFETCH & (CurrState == STATE_PREFETCH_RECOVER)) |
+                      PrefetchSelAdr |
                       resetDelay;
   assign SelAdrTag = (CurrState == STATE_ACCESS & (AnyMiss | (|CMOpM))) | // exclusion-tag: icache SelAdrTag // changes if store delay hazard removed
                      (CurrState == STATE_FETCH) |
                      (CurrState == STATE_WRITEBACK) |
                      (CurrState == STATE_WRITE_LINE) |
-                     PrefetchSel |
-                     (STREAM_PREFETCH & (CurrState == STATE_PREFETCH_RECOVER)) |
+                     PrefetchSelAdr |
                      resetDelay;
   assign SelFetchBuffer = CurrState == STATE_WRITE_LINE | CurrState == STATE_ADDRESS_SETUP;
   assign CacheEn = (~Stall | StallConditions) | (CurrState != STATE_ACCESS) | reset | InvalidateCache | PrefetchSel |

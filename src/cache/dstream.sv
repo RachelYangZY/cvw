@@ -69,8 +69,7 @@ module dstream #(
   flopenr #(LINEADDRW) IssuedLineReg(clk, reset, PrefetchIssue, NextLine[IssueIdx], IssuedLine);
   assign AllocIdx = HaveFree ? FreeIdx : Victim;
 
-  // DEBUG A/B: force no prefetch issue. If blk_b8 PASSes, the fill path still corrupts under load.
-  assign PrefetchPending = 1'b0; // (|PendOH) & ~PrefetchBusy;
+  assign PrefetchPending = (|PendOH) & ~PrefetchBusy;
   assign PrefetchAdr = {IssuedLine, {OFFSETLEN{1'b0}}};
 
   always_ff @(posedge clk) begin

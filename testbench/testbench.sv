@@ -982,10 +982,49 @@ module testbench;
     if (x9errs >= 10) begin $display("X9CHECK stopping after %0d mismatches", x9errs); $finish; end
   end
 
-  // Shadow memory: committed stores update it; committed cacheable loads must match it.
-  logic [63:0] x9shadow [longint];
+  // Install checks: a fill must not overwrite a dirty line that was not written back, must not
+  // duplicate a line already valid in another way, and a lookup must never hit two ways.
+  logic x9wbseen = 0;
+  integer x9inst = 0;
   logic [3:0]  x9hist [16];
   longint      x9cyc = 0;
+  logic [3:0] x9dv, x9vv, x9sv, x9tm;
+  logic [5:0] x9set;
+  logic [P.PA_BITS-13:0] x9tag;
+  `define X9W(i) dut.core.lsu.bus.dcache.dcache.CacheWays[i]
+  always @(posedge clk) if (~reset) begin
+    if (dut.core.lsu.bus.dcache.dcache.cachefsm.CurrState == 2) x9wbseen = 1;
+    else if (dut.core.lsu.bus.dcache.dcache.cachefsm.CurrState == 0) x9wbseen = 0;
+    x9set = dut.core.lsu.bus.dcache.dcache.CacheSetData;
+    x9tag = dut.core.lsu.bus.dcache.dcache.EffPAdr[P.PA_BITS-1:12];
+    x9sv = {`X9W(3).SetValidEN, `X9W(2).SetValidEN, `X9W(1).SetValidEN, `X9W(0).SetValidEN};
+    x9vv = {`X9W(3).ValidBits[x9set], `X9W(2).ValidBits[x9set], `X9W(1).ValidBits[x9set], `X9W(0).ValidBits[x9set]};
+    x9dv = {`X9W(3).DirtyBits[x9set], `X9W(2).DirtyBits[x9set], `X9W(1).DirtyBits[x9set], `X9W(0).DirtyBits[x9set]};
+    x9tm = {`X9W(3).CacheTagMem.ram.RAM[x9set] == x9tag, `X9W(2).CacheTagMem.ram.RAM[x9set] == x9tag,
+            `X9W(1).CacheTagMem.ram.RAM[x9set] == x9tag, `X9W(0).CacheTagMem.ram.RAM[x9set] == x9tag};
+    if (|x9sv & ~dut.core.lsu.bus.dcache.dcache.cachefsm.CMOpM[3] & x9inst < 30) begin
+      if (|(x9sv & x9vv & x9dv) & ~(dut.core.lsu.bus.dcache.dcache.cachefsm.CurrState == 3 & x9wbseen)) begin
+        x9inst++; x9errs++;
+        $display("X9CHECK %0t cyc=%0d DIRTY LINE OVERWRITTEN state=%0d set=%0d way=%b valid=%b dirty=%b newtag=%h PCM=%h hist=%p",
+          $time, x9cyc, dut.core.lsu.bus.dcache.dcache.cachefsm.CurrState, x9set, x9sv, x9vv, x9dv, x9tag, dut.core.PCM, x9hist);
+      end
+      if (|(~x9sv & x9vv & x9tm)) begin
+        x9inst++; x9errs++;
+        $display("X9CHECK %0t cyc=%0d DUPLICATE LINE state=%0d set=%0d way=%b valid=%b tagmatch=%b newtag=%h PCM=%h hist=%p",
+          $time, x9cyc, dut.core.lsu.bus.dcache.dcache.cachefsm.CurrState, x9set, x9sv, x9vv, x9tm, x9tag, dut.core.PCM, x9hist);
+      end
+    end
+    if (dut.core.lsu.bus.dcache.dcache.cachefsm.CurrState == 0 & (|dut.core.lsu.bus.dcache.dcache.CacheRW) &
+        $countones(dut.core.lsu.bus.dcache.dcache.HitWay) > 1 & x9inst < 30) begin
+      x9inst++; x9errs++;
+      $display("X9CHECK %0t cyc=%0d MULTI-WAY HIT hitway=%b PAdr=%h PCM=%h hist=%p", $time, x9cyc,
+        dut.core.lsu.bus.dcache.dcache.HitWay, dut.core.lsu.PAdrM, dut.core.PCM, x9hist);
+    end
+  end
+  `undef X9W
+
+  // Shadow memory: committed stores update it; committed cacheable loads must match it.
+  logic [63:0] x9shadow [longint];
   function automatic logic [63:0] x9word(input longint w);
     if (!x9shadow.exists(w)) x9shadow[w] = dut.uncoregen.uncore.ram.ram.memory.ram.RAM[w];
     return x9shadow[w];

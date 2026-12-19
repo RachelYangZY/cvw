@@ -192,9 +192,10 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0, parameter STREAM
   // Busy covers RECOVER so a waiting demand stays stalled until Hit is for PAdr.
   assign PrefetchBusy  = PrefetchSel | (STREAM_PREFETCH & (CurrState == STATE_PREFETCH_RECOVER));
 
-  // Blocking prefetch: stall the pipeline for the whole PrefetchBusy window. Non-blocking
-  // idle fill still livelocks blk_b8 (stage9/head pass); keep correctness first.
-  assign CacheCommitted = (CurrState != STATE_ACCESS) & ~(READ_ONLY_CACHE & (CurrState == STATE_ADDRESS_SETUP));
+  // Idle prefetch is not a demand mem op: keep CacheCommitted low so the pipeline can flush.
+  // PrefetchBusHold + LSU gating of AHB Flush keep the bus fill coherent.
+  assign CacheCommitted = (CurrState != STATE_ACCESS) & ~(READ_ONLY_CACHE & (CurrState == STATE_ADDRESS_SETUP))
+                          & ~(STREAM_PREFETCH & PrefetchBusy & ~DemandConflict);
   assign StallConditions = FlushCache | AnyMiss | (|CMOpM);                            // exclusion-tag: icache FlushCache
   assign CacheStall = (CurrState == STATE_ACCESS & StallConditions) | // exclusion-tag: icache StallStates
                       (CurrState == STATE_FETCH) |
@@ -202,7 +203,8 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0, parameter STREAM
                       (CurrState == STATE_WRITE_LINE) |
                       (CurrState == STATE_FLUSH) |
                       (CurrState == STATE_FLUSH_WRITEBACK) |
-                      (STREAM_PREFETCH & PrefetchBusy);
+                      (STREAM_PREFETCH & (CurrState == STATE_PREFETCH_RECOVER)) |
+                      (STREAM_PREFETCH & PrefetchSel & DemandConflict);
   // write enables internal to cache
   assign SetValid = CurrState == STATE_WRITE_LINE |
                     (CurrState == STATE_PREFETCH_WRITE) |

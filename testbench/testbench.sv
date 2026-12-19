@@ -936,6 +936,53 @@ module testbench;
     if (labFD != 0) $fclose(labFD);
   endtask
 
+`ifdef X9CHECK
+  // X9 debug: every D$/I$ line install must equal the RAM line; report uncached ops and
+  // arbiter hand-offs that happen while a stream prefetch owns the D$ fill path.
+  integer x9errs = 0, x9unc = 0, x9arb = 0;
+  function automatic logic [P.DCACHE_LINELENINBITS-1:0] x9RamLine(input logic [P.PA_BITS-1:0] adr);
+    logic [P.DCACHE_LINELENINBITS-1:0] l;
+    longint base;
+    base = (adr - P.UNCORE_RAM_BASE) >> 3;
+    for (int w = 0; w < P.DCACHE_LINELENINBITS/64; w++)
+      l[64*w +: 64] = dut.uncoregen.uncore.ram.ram.memory.ram.RAM[base + w];
+    return l;
+  endfunction
+  always @(posedge clk) if (~reset) begin
+    if ((dut.core.lsu.bus.dcache.dcache.cachefsm.CurrState == 3 | dut.core.lsu.bus.dcache.dcache.cachefsm.CurrState == 10) &
+        ~dut.core.lsu.bus.dcache.dcache.cachefsm.FlushStage) begin
+      logic [P.PA_BITS-1:0] a;
+      a = {dut.core.lsu.bus.dcache.dcache.EffPAdr[P.PA_BITS-1:6], 6'b0};
+      if (a >= P.UNCORE_RAM_BASE && dut.core.lsu.bus.dcache.ahbcacheinterface.FetchBuffer !== x9RamLine(a)) begin
+        x9errs++;
+        $display("X9CHECK %0t DCACHE fill mismatch state=%0d adr=%h PCM=%h\n  fb =%h\n  ram=%h", $time,
+          dut.core.lsu.bus.dcache.dcache.cachefsm.CurrState, a, dut.core.PCM,
+          dut.core.lsu.bus.dcache.ahbcacheinterface.FetchBuffer, x9RamLine(a));
+      end
+    end
+    if (dut.core.ifu.bus.icache.icache.cachefsm.CurrState == 3 & ~dut.core.ifu.bus.icache.icache.cachefsm.FlushStage) begin
+      logic [P.PA_BITS-1:0] a;
+      a = {dut.core.ifu.bus.icache.icache.EffPAdr[P.PA_BITS-1:6], 6'b0};
+      if (a >= P.UNCORE_RAM_BASE && dut.core.ifu.bus.icache.ahbcacheinterface.FetchBuffer !== x9RamLine(a)) begin
+        x9errs++;
+        $display("X9CHECK %0t ICACHE fill mismatch adr=%h\n  fb =%h\n  ram=%h", $time, a,
+          dut.core.ifu.bus.icache.ahbcacheinterface.FetchBuffer, x9RamLine(a));
+      end
+    end
+    if (dut.core.lsu.DCachePrefetchBusy & (|dut.core.lsu.bus.dcache.BusRW) & x9unc < 20) begin
+      x9unc++;
+      $display("X9CHECK %0t uncached BusRW=%b during prefetch PAdr=%h PCM=%h", $time,
+        dut.core.lsu.bus.dcache.BusRW, dut.core.lsu.PAdrM, dut.core.PCM);
+    end
+    if (dut.core.ebu.ebu.ebufsmarb.CurrState == 0 & dut.core.ebu.ebu.ebufsmarb.both &
+        dut.core.ebu.ebu.ebufsmarb.IFUReqDelay & x9arb < 20) begin
+      x9arb++;
+      $display("X9CHECK %0t LSU takes bus while IFU mid-transfer pfbusy=%b", $time, dut.core.lsu.DCachePrefetchBusy);
+    end
+    if (x9errs >= 10) begin $display("X9CHECK stopping after %0d mismatches", x9errs); $finish; end
+  end
+`endif
+
   /* verilator lint_on WIDTHTRUNC */
   /* verilator lint_on WIDTHEXPAND */
 

@@ -360,20 +360,28 @@ module ifu import cvw::*; #(parameter cvw_t P) (
   assign IFUStallF = IFUCacheBusStallF | SelSpillNextF | ITLBMissOrUpdateAF;
   assign GatedStallD = StallD & ~SelSpillNextF;
 
-  // X10: when DualIssueD takes, Decode gets the word after the Fetch xqmacc (I$ peek at PCF+4)
-  // and PC advances by 8 from PCF.
+  // X10: when DualIssueD takes, Decode gets the word after the Fetch xqmacc (I$ peek at PCF+4).
+  // Next fetch PC is PCF+4+len(InstrF2) — not always +8 — so a compressed follower is not skipped.
   logic [31:0] InstrRawF2;
-  logic        DualIssueTake;
+  logic        DualIssueTake, CompressedF2;
+  logic [P.XLEN-1:0] PCDNext, DualIssuePCNext;
   assign PostSpillInstrRawFOut = PostSpillInstrRawF;
   assign CompressedFOut = CompressedF;
   if (P.DUAL_ISSUE_SUPPORTED & P.ICACHE_SUPPORTED) begin : dualfetch
     assign DualIssueTake = DualIssueD & ~StallD & ~FlushD;
     assign InstrRawF2 = CacheableF ? ICacheInstrF2 : 32'b0;
+    assign CompressedF2 = InstrRawF2[1:0] != 2'b11;
     assign NextWordSameLineF = CacheableF & ICacheNextSameLine & ~SelSpillNextF;
+    // After consuming xqmacc at PCF, Decode sees insn at PCF+4; Fetch resumes after that insn.
+    assign DualIssuePCNext = PCF + (CompressedF2 ? 'd6 : 'd8);
+    assign PCDNext = DualIssueTake ? (PCF + 'd4) : PCF;
   end else begin : nodualfetch
     assign DualIssueTake = 1'b0;
     assign InstrRawF2 = 32'b0;
+    assign CompressedF2 = 1'b0;
     assign NextWordSameLineF = 1'b0;
+    assign DualIssuePCNext = PCF + 'd8;
+    assign PCDNext = PCF;
   end
 
   flopenl #(32) AlignedInstrRawDFlop(clk, reset | FlushD, ~StallD,
@@ -407,14 +415,9 @@ module ifu import cvw::*; #(parameter cvw_t P) (
     assign PCPlus2or4F = {PCPlus4F, PCF[1:0]}; // always add 4 if compressed instructions are not supported
   end
 
-  // X10: when a pair takes, step Fetch by +8 from PCF (skip the xqmacc that was fused into Decode)
-  logic [P.XLEN-1:0] PCPlus8F, PCSeqNextF;
-  assign PCPlus8F = PCF + 'd8;
-  assign PCSeqNextF = DualIssueTake ? PCPlus8F : PCPlus2or4F;
-  // Retarget the branch-predictor / pcmux1 input: replace uses of PCPlus2or4F for sequential next with PCSeqNextF
-  // by aliasing — the bpred and pcmux1 take PCPlus2or4F. Override PCPlus2or4F via a continuous assign after
-  // the generate is illegal (multiple drivers). Instead mux into a new net used below.
-  // Patch pcmux1 / bpred to use PCSeqNextF: done by search-replace PCPlus2or4F -> PCSeqNextF in those connects only.
+  // X10: sequential fetch next; on a taken pair use DualIssuePCNext (accounts for compressed follower)
+  logic [P.XLEN-1:0] PCSeqNextF;
+  assign PCSeqNextF = DualIssueTake ? DualIssuePCNext : PCPlus2or4F;
 
   ////////////////////////////////////////////////////////////////////////////////////////////////
   // Branch and Jump Predictor
@@ -454,7 +457,7 @@ module ifu import cvw::*; #(parameter cvw_t P) (
   ////////////////////////////////////////////////////////////////////////////////////////////////
 
   // Decode stage pipeline register and logic
-  flopenrc #(P.XLEN) PCDReg(clk, reset, FlushD, ~StallD, PCF, PCD);
+  flopenrc #(P.XLEN) PCDReg(clk, reset, FlushD, ~StallD, PCDNext, PCD);
 
   // expand 16-bit compressed instructions to 32 bits
   if (P.ZCA_SUPPORTED) begin : decomp
@@ -499,7 +502,9 @@ module ifu import cvw::*; #(parameter cvw_t P) (
   // If compressed instructions are supported, increment PCLink by 2 or 4 for a jal.  Otherwise, just by 4
   if (P.ZCA_SUPPORTED) begin
     logic CompressedD;  // instruction is compressed
-    flopenrc #(1) CompressedDReg(clk, reset, FlushD, ~StallD, CompressedF, CompressedD);
+    // X10: when stuffing InstrF2 into Decode, CompressedD must follow InstrF2, not the skipped xqmacc
+    flopenrc #(1) CompressedDReg(clk, reset, FlushD, ~StallD,
+                                 DualIssueTake ? CompressedF2 : CompressedF, CompressedD);
     flopenrc #(1) CompressedEReg(clk, reset, FlushE, ~StallE, CompressedD, CompressedE);
     assign PCLinkE = PCE + (CompressedE ? 'd2 : 'd4); // 'd4 means 4 but stops Design Compiler complaining about signed to unsigned conversion
   end else begin

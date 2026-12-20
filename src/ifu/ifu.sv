@@ -19,6 +19,11 @@ module ifu import cvw::*; #(parameter cvw_t P) (
   input  logic                     StallF, StallD, StallE, StallM, StallW,
   input  logic                     FlushD, FlushE, FlushM, FlushW,
   output logic                     IFUStallF,                                // IFU stalls pipeline during a multicycle operation
+  // X10 limited dual-issue
+  input  logic                     DualIssueD,                               // Decode pairs ldpi with Fetch xqmacc
+  output logic [31:0]              PostSpillInstrRawFOut,                    // Fetch instruction (for pair detect)
+  output logic                     CompressedFOut,                           // Fetch compressed?
+  output logic                     NextWordSameLineF,                        // I$ PC+4 word is in-line
   // Command from CPU
   input  logic                     InvalidateICacheM,                        // Clears all instruction cache valid bits
   input  logic                     CSRWriteFenceM,                           // CSR write or fence instruction, PCNextF = the next valid PC (typically PCE)
@@ -112,6 +117,8 @@ module ifu import cvw::*; #(parameter cvw_t P) (
 
   logic [31:0]                 IROMInstrF;                               // Instruction from the IROM
   logic [31:0]                 ICacheInstrF;                             // Instruction from the I$
+  logic [31:0]                 ICacheInstrF2;                            // X10: next 32b in same I$ line
+  logic                        ICacheNextSameLine;                       // X10: F2 is same-line
   logic [31:0]                 InstrRawF;                                // Instruction from the IROM, I$, or bus
   logic                        CompressedF, CompressedE;                 // The fetched instruction is compressed
   logic [31:0]                 PostSpillInstrRawF;                       // Fetch instruction after merge two halves of spill
@@ -283,12 +290,14 @@ module ifu import cvw::*; #(parameter cvw_t P) (
       cache #(.P(P), .PA_BITS(P.PA_BITS), .LINELEN(P.ICACHE_LINELENINBITS),
               .NUMSETS(P.ICACHE_WAYSIZEINBYTES*8/P.ICACHE_LINELENINBITS),
               .OFFSETLEN(OFFSETLEN), .SETLEN(SETLEN),
-              .NUMWAYS(P.ICACHE_NUMWAYS), .LOGBWPL(AHBWLOGBWPL), .WORDLEN(32), .MUXINTERVAL(16), .READ_ONLY_CACHE(1))
+              .NUMWAYS(P.ICACHE_NUMWAYS), .LOGBWPL(AHBWLOGBWPL), .WORDLEN(32), .MUXINTERVAL(16), .READ_ONLY_CACHE(1),
+              .NEXTWORD(P.DUAL_ISSUE_SUPPORTED))
       icache(.clk, .reset, .FlushStage(FlushD), .Stall(GatedStallD),
              .FetchBuffer, .CacheBusAck(ICacheBusAck),
              .CacheBusAdr(ICacheBusAdr), .CacheStall(ICacheStallF),
              .CacheBusRW,
              .ReadDataWord(ICacheInstrF),
+             .ReadDataWordNext(ICacheInstrF2), .NextWordSameLine(ICacheNextSameLine),
              .SelHPTW('0),
              .CacheMiss(ICacheMiss), .CacheAccess(ICacheAccess),
              .ByteMask('0), .BeatCount('0), .SelBusBeat('0),
@@ -340,6 +349,8 @@ module ifu import cvw::*; #(parameter cvw_t P) (
             BusStall, CacheCommittedF, BusCommittedF, FetchBuffer} = '0;
     assign {ICacheStallF, ICacheMiss, ICacheAccess} = '0;
     assign InstrRawF = IROMInstrF;
+    assign ICacheInstrF2 = '0; // X10 default when no I$
+    assign ICacheNextSameLine = 1'b0;
   end
 
   assign IFUCacheBusStallF = ICacheStallF | BusStall;
@@ -349,7 +360,24 @@ module ifu import cvw::*; #(parameter cvw_t P) (
   assign IFUStallF = IFUCacheBusStallF | SelSpillNextF | ITLBMissOrUpdateAF;
   assign GatedStallD = StallD & ~SelSpillNextF;
 
-  flopenl #(32) AlignedInstrRawDFlop(clk, reset | FlushD, ~StallD, PostSpillInstrRawF, nop, InstrRawD);
+  // X10: when DualIssueD takes, Decode gets the word after the Fetch xqmacc (I$ peek at PCF+4)
+  // and PC advances by 8 from PCF.
+  logic [31:0] InstrRawF2;
+  logic        DualIssueTake;
+  assign PostSpillInstrRawFOut = PostSpillInstrRawF;
+  assign CompressedFOut = CompressedF;
+  if (P.DUAL_ISSUE_SUPPORTED & P.ICACHE_SUPPORTED) begin : dualfetch
+    assign DualIssueTake = DualIssueD & ~StallD & ~FlushD;
+    assign InstrRawF2 = CacheableF ? ICacheInstrF2 : 32'b0;
+    assign NextWordSameLineF = CacheableF & ICacheNextSameLine & ~SelSpillNextF;
+  end else begin : nodualfetch
+    assign DualIssueTake = 1'b0;
+    assign InstrRawF2 = 32'b0;
+    assign NextWordSameLineF = 1'b0;
+  end
+
+  flopenl #(32) AlignedInstrRawDFlop(clk, reset | FlushD, ~StallD,
+                                     DualIssueTake ? InstrRawF2 : PostSpillInstrRawF, nop, InstrRawD);
 
   ////////////////////////////////////////////////////////////////////////////////////////////////
   // PCNextF logic
@@ -379,6 +407,15 @@ module ifu import cvw::*; #(parameter cvw_t P) (
     assign PCPlus2or4F = {PCPlus4F, PCF[1:0]}; // always add 4 if compressed instructions are not supported
   end
 
+  // X10: when a pair takes, step Fetch by +8 from PCF (skip the xqmacc that was fused into Decode)
+  logic [P.XLEN-1:0] PCPlus8F, PCSeqNextF;
+  assign PCPlus8F = PCF + 'd8;
+  assign PCSeqNextF = DualIssueTake ? PCPlus8F : PCPlus2or4F;
+  // Retarget the branch-predictor / pcmux1 input: replace uses of PCPlus2or4F for sequential next with PCSeqNextF
+  // by aliasing — the bpred and pcmux1 take PCPlus2or4F. Override PCPlus2or4F via a continuous assign after
+  // the generate is illegal (multiple drivers). Instead mux into a new net used below.
+  // Patch pcmux1 / bpred to use PCSeqNextF: done by search-replace PCPlus2or4F -> PCSeqNextF in those connects only.
+
   ////////////////////////////////////////////////////////////////////////////////////////////////
   // Branch and Jump Predictor
   ////////////////////////////////////////////////////////////////////////////////////////////////
@@ -387,12 +424,12 @@ module ifu import cvw::*; #(parameter cvw_t P) (
                 .StallF, .StallD, .StallE, .StallM, .StallW,
                 .FlushD, .FlushE, .FlushM, .FlushW, .InstrValidD, .InstrValidE,
                 .BranchD, .BranchE, .JumpD, .JumpE,
-                .InstrD, .PCNextF, .PCPlus2or4F, .PC1NextF, .PCE, .PCM, .PCSrcE, .IEUAdrE, .IEUAdrM, .PCF, .NextValidPCE,
+                .InstrD, .PCNextF, .PCPlus2or4F(PCSeqNextF), .PC1NextF, .PCE, .PCM, .PCSrcE, .IEUAdrE, .IEUAdrM, .PCF, .NextValidPCE,
                 .PCD, .PCLinkE, .IClassM, .BPWrongE, .BPRedirectD, .PostSpillInstrRawF, .BPWrongM,
                 .BPDirWrongM, .BTAWrongM, .RASPredPCWrongM, .IClassWrongM);
 
   end else begin : bpred
-    mux2 #(P.XLEN) pcmux1(.d0(PCPlus2or4F), .d1(IEUAdrE), .s(PCSrcE), .y(PC1NextF));
+    mux2 #(P.XLEN) pcmux1(.d0(PCSeqNextF), .d1(IEUAdrE), .s(PCSrcE), .y(PC1NextF));
     logic BranchM, JumpM, BranchW, JumpW;
     logic CallD, CallE, CallM, CallW;
     logic ReturnD, ReturnE, ReturnM, ReturnW;

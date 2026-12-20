@@ -32,6 +32,7 @@ localparam logic ZICOND_SUPPORTED   = 1; // Integer conditional operations
 localparam logic XQMAC8_SUPPORTED   = 0; // custom-0 xqmac8 / xrequant (course project extension)
 localparam logic LDPI_SUPPORTED     = 0; // custom-1 ldpi pre-increment load (course project extension)
 localparam logic XACC_SUPPORTED     = 0; // custom-0 xqmacc/xqmrd internal accumulators (course project extension)
+localparam logic DUAL_ISSUE_SUPPORTED = 0; // limited ldpi||xqmacc dual-issue (course X10)
 
 // Multiplication & division extensions
 // M implies (and in the configuration file requires) Zmmul

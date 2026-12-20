@@ -24,7 +24,9 @@ module regfile #(parameter XLEN, E_SUPPORTED, LATCH_BASED) (
   input  logic             we4,                 // Course project: second write port (ldpi pointer update), write enable
   input  logic [4:0]       a4,                  // second write port, destination register
   input  logic [XLEN-1:0]  wd4,                 // second write port, write data
-  output logic [XLEN-1:0]  rd1, rd2);           // Read data for ports 1, 2
+  input  logic [4:0]       a5, a6,              // X10: extra read ports for dual-issue MAC operands
+  output logic [XLEN-1:0]  rd1, rd2,            // Read data for ports 1, 2
+  output logic [XLEN-1:0]  rd5, rd6);           // X10: MAC operand reads
 
   localparam NUMREGS = E_SUPPORTED ? 16 : 32;   // only 16 registers in E mode
 
@@ -64,4 +66,6 @@ module regfile #(parameter XLEN, E_SUPPORTED, LATCH_BASED) (
 
   assign rd1 = (a1 != 0) ? rf[a1] : 0;
   assign rd2 = (a2 != 0) ? rf[a2] : 0;
+  assign rd5 = (a5 != 0) ? rf[a5] : 0;
+  assign rd6 = (a6 != 0) ? rf[a6] : 0;
 endmodule

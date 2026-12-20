@@ -17,7 +17,8 @@
 ////////////////////////////////////////////////////////////////////////////////////////////////
 
 module cache import cvw::*; #(parameter cvw_t P,
-                              parameter PA_BITS, LINELEN, NUMSETS, OFFSETLEN, SETLEN, NUMWAYS, LOGBWPL, WORDLEN, MUXINTERVAL, READ_ONLY_CACHE) (
+                              parameter PA_BITS, LINELEN, NUMSETS, OFFSETLEN, SETLEN, NUMWAYS, LOGBWPL, WORDLEN, MUXINTERVAL, READ_ONLY_CACHE,
+                              parameter NEXTWORD = 0) (
   input  logic                   clk,
   input  logic                   reset,
   input  logic                   Stall,             // Stall the cache, preventing new accesses. In-flight access finished but does not return to READY
@@ -35,6 +36,8 @@ module cache import cvw::*; #(parameter cvw_t P,
   output logic                   CacheCommitted,    // Cache has started bus operation that shouldn't be interrupted
   output logic                   CacheStall,        // Cache stalls pipeline during multicycle operation
   output logic [WORDLEN-1:0]     ReadDataWord,      // Word read from cache (goes to CPU and bus)
+  output logic [WORDLEN-1:0]     ReadDataWordNext,  // X10: next word in the same line (I$ dual-issue)
+  output logic                   NextWordSameLine,  // X10: ReadDataWordNext does not cross a line boundary
   // to performance counters to cpu
   output logic                   CacheMiss,         // Cache miss
   output logic                   CacheAccess,       // Cache access
@@ -141,6 +144,19 @@ module cache import cvw::*; #(parameter cvw_t P,
   // Select word from cache line
   subcachelineread #(LINELEN, WORDLEN, MUXINTERVAL) subcachelineread(
     .PAdr(WordOffsetAddr), .ReadDataLine, .ReadDataWord);
+
+  // X10: second word for limited dual-issue (same cache line only)
+  if (NEXTWORD) begin : nextword
+    localparam logic [$clog2(LINELEN/MUXINTERVAL):0] WORD_STRIDE = WORDLEN / MUXINTERVAL;
+    logic [$clog2(LINELEN/8) - $clog2(MUXINTERVAL/8) - 1:0] WordOffsetNext;
+    assign NextWordSameLine = WordOffsetAddr <= (LINELEN/MUXINTERVAL - 1 - WORD_STRIDE);
+    assign WordOffsetNext = WordOffsetAddr + WORD_STRIDE[$bits(WordOffsetAddr)-1:0];
+    subcachelineread #(LINELEN, WORDLEN, MUXINTERVAL) subcachelineread_next(
+      .PAdr(WordOffsetNext), .ReadDataLine, .ReadDataWord(ReadDataWordNext));
+  end else begin : nonextword
+    assign ReadDataWordNext = '0;
+    assign NextWordSameLine = 1'b0;
+  end
 
   // Bus address for fetch, writeback, or flush writeback
   mux3 #(PA_BITS) CacheBusAdrMux(.d0({PAdr[PA_BITS-1:OFFSETLEN], {OFFSETLEN{1'b0}}}),

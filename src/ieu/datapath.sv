@@ -22,6 +22,8 @@ module datapath import cvw::*; #(parameter cvw_t P) (
   input  logic [2:0]        ImmSrcD,                 // Selects type of immediate extension
   input  logic [31:0]       InstrD,                  // Instruction in Decode stage
   input  logic [4:0]        Rs1D, Rs2D, Rs2E,        // Source registers
+  input  logic [4:0]        MacRs1D, MacRs2D,      // X10: MAC sources for dual-issue
+  input  logic              DualIssueE,            // X10: paired MAC in Execute
   // Execute stage signals
   input  logic [P.XLEN-1:0] PCE,                     // PC in Execute stage
   input  logic [P.XLEN-1:0] PCLinkE,                 // PC + 4 (of instruction in Execute stage)
@@ -90,13 +92,17 @@ module datapath import cvw::*; #(parameter cvw_t P) (
 
   // Decode stage
   // ldpi: the load address (= rs1 + imm) is IFResultW; it is written back to rs1 through write port 4
+  logic [P.XLEN-1:0] R5D, R6D, R5E, R6E, MacFwdAE, MacFwdBE;
   regfile #(P.XLEN, P.E_SUPPORTED, P.LATCH_BASED_REGISTERFILE) regf(clk, reset, RegWriteW, Rs1D, Rs2D, RdW, ResultW,
-                                                                    PtrWriteW & P.LDPI_SUPPORTED & (PtrRegW != 5'b0), PtrRegW, IFResultW, R1D, R2D);
+                                                                    PtrWriteW & P.LDPI_SUPPORTED & (PtrRegW != 5'b0), PtrRegW, IFResultW,
+                                                                    MacRs1D, MacRs2D, R1D, R2D, R5D, R6D);
   extend #(P)        ext(.InstrD(InstrD[31:7]), .ImmSrcD, .ImmExtD);
 
   // Execute stage pipeline register and logic
   flopenrc #(P.XLEN) RD1EReg(clk, reset, FlushE, ~StallE, R1D, R1E);
   flopenrc #(P.XLEN) RD2EReg(clk, reset, FlushE, ~StallE, R2D, R2E);
+  flopenrc #(P.XLEN) RD5EReg(clk, reset, FlushE, ~StallE, R5D, R5E);
+  flopenrc #(P.XLEN) RD6EReg(clk, reset, FlushE, ~StallE, R6D, R6E);
   flopenrc #(P.XLEN) ImmExtEReg(clk, reset, FlushE, ~StallE, ImmExtD, ImmExtE);
 
   // X4: a Writeback forward carries the ldpi pointer (IFResultW) instead of the loaded value when PtrFwd*W is set
@@ -119,9 +125,13 @@ module datapath import cvw::*; #(parameter cvw_t P) (
   // its result joins the Execute-stage result, so it forwards from M and W like any ALU result.
   if (P.XQMAC8_SUPPORTED) begin : xqmac8gen
     logic [P.XLEN-1:0] XQMac8ResultE;
-    xqmac8 #(P.XLEN) xqmac8unit(ForwardedSrcAE, ForwardedSrcBE, XQMac8ResultE);
-    mux2  #(P.XLEN)  xqmac8mux(IEUBaseResultE, XQMac8ResultE, XQMac8E, IEUResultE);
-    assign XQDotE = XQMac8ResultE[31:0];   // X7: the same dot product feeds the accumulators of xqmacc
+    logic [P.XLEN-1:0] XQOpAE, XQOpBE;
+    // Dual-issue: MAC ops from extra RF ports; else normal forwarded ALU sources
+    assign XQOpAE = DualIssueE ? R5E : ForwardedSrcAE;
+    assign XQOpBE = DualIssueE ? R6E : ForwardedSrcBE;
+    xqmac8 #(P.XLEN) xqmac8unit(XQOpAE, XQOpBE, XQMac8ResultE);
+    mux2  #(P.XLEN)  xqmac8mux(IEUBaseResultE, XQMac8ResultE, XQMac8E & ~DualIssueE, IEUResultE);
+    assign XQDotE = XQMac8ResultE[31:0];   // X7/X10: feeds xqmacc / dual-issue accumulate
   end else begin : noxqmac8
     assign IEUResultE = IEUBaseResultE;
     assign XQDotE = '0;

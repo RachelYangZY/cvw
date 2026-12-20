@@ -167,8 +167,12 @@ module wallypipelinedcore import cvw::*; #(parameter cvw_t P) (
   logic                          WaitM;                           // wfi is waiting for an interrupt
 
   // instruction fetch unit: PC, branch prediction, instruction cache
+  logic [31:0] PostSpillInstrRawFOut;
+  logic        CompressedFOut, NextWordSameLineF, DualIssueD;
+
   ifu #(P) ifu(.clk, .reset,
     .StallF, .StallD, .StallE, .StallM, .StallW, .FlushD, .FlushE, .FlushM, .FlushW,
+    .DualIssueD, .PostSpillInstrRawFOut, .CompressedFOut, .NextWordSameLineF,
     .InstrValidE, .InstrValidD,
     .BranchD, .BranchE, .JumpD, .JumpE, .ICacheStallF,
     // Fetch
@@ -193,7 +197,8 @@ module wallypipelinedcore import cvw::*; #(parameter cvw_t P) (
   // integer execution unit: integer register file, datapath and controller
   ieu #(P) ieu(.clk, .reset,
     // Decode Stage interface
-    .InstrD, .STATUS_FS, .ENVCFG_CBE, .IllegalIEUFPUInstrD, .IllegalBaseInstrD,
+    .InstrD, .InstrF(PostSpillInstrRawFOut), .CompressedF(CompressedFOut), .NextWordSameLineF, .DualIssueD,
+    .STATUS_FS, .ENVCFG_CBE, .IllegalIEUFPUInstrD, .IllegalBaseInstrD,
     // Execute Stage interface
     .PCE, .PCLinkE, .FWriteIntE, .FCvtIntE, .IEUAdrE, .IntDivE, .W64E,
     .Funct3E, .ForwardedSrcAE, .ForwardedSrcBE, .MDUActiveE, .XReqE, .XQMaccE, .XQMrdE, .AccIdxE, .XQDotE, .CMOpM, .IFUPrefetchE, .LSUPrefetchM,

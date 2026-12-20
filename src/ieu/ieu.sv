@@ -20,6 +20,10 @@ module ieu import cvw::*; #(parameter cvw_t P) (
   input  logic              clk, reset,
   // Decode stage signals
   input  logic [31:0]       InstrD,                           // Instruction
+  input  logic [31:0]       InstrF,                           // X10: Fetch instr for pair detect
+  input  logic              CompressedF,                      // X10
+  input  logic              NextWordSameLineF,                // X10
+  output logic              DualIssueD,                       // X10
   input  logic [1:0]        STATUS_FS,                        // is FPU enabled?
   input  logic [3:0]        ENVCFG_CBE,                       // Cache block operation enables
   input  logic              IllegalIEUFPUInstrD,              // Illegal instruction
@@ -101,11 +105,15 @@ module ieu import cvw::*; #(parameter cvw_t P) (
 logic       PtrWriteW;                                      // ldpi: second register write (pointer update) in Writeback stage
   logic [4:0] PtrRegW;                                        // register written by that second write
   logic       BranchSignedE;                                  // Branch does signed comparison on operands
+  logic [4:0] MacRs1D, MacRs2D;                               // X10
+  logic       DualIssueE;                                      // X10 — from controller via... need output from c
   logic       BMUActiveE;                                     // Bit manipulation instruction being executed
   logic [1:0] CZeroE;                                         // {czero.nez, czero.eqz} instructions active
 
   controller #(P) c(
-    .clk, .reset, .StallD, .FlushD, .InstrD, .STATUS_FS, .ENVCFG_CBE, .ImmSrcD,
+    .clk, .reset, .StallD, .FlushD, .InstrD, .InstrF, .CompressedF, .NextWordSameLineF,
+    .DualIssueD, .DualIssueE, .MacRs1D, .MacRs2D,
+    .STATUS_FS, .ENVCFG_CBE, .ImmSrcD,
     .IllegalIEUFPUInstrD, .IllegalBaseInstrD,
     .StructuralStallD, .LoadStallD, .StoreStallD, .MDUStallD, .Rs1D, .Rs2D, .Rs2E,
     .StallE, .FlushE, .FlagsE, .FWriteIntE,
@@ -119,7 +127,8 @@ logic       PtrWriteW;                                      // ldpi: second regi
     .RdW, .RdE, .RdM);
 
   datapath #(P) dp(
-    .clk, .reset, .ImmSrcD, .InstrD, .Rs1D, .Rs2D, .Rs2E, .StallE, .FlushE, .ForwardAE, .ForwardBE, .PtrFwdAW, .PtrFwdBW, .W64E, .UW64E, .SubArithE,
+    .clk, .reset, .ImmSrcD, .InstrD, .Rs1D, .Rs2D, .Rs2E, .MacRs1D, .MacRs2D, .DualIssueE,
+    .StallE, .FlushE, .ForwardAE, .ForwardBE, .PtrFwdAW, .PtrFwdBW, .W64E, .UW64E, .SubArithE,
     .Funct3E, .Funct7E, .ALUSrcAE, .ALUSrcBE, .ALUResultSrcE, .XQMac8E, .ALUSelectE, .JumpE, .BranchSignedE,
     .PCE, .PCLinkE, .FlagsE, .IEUAdrE, .ForwardedSrcAE, .ForwardedSrcBE, .XQDotE, .BSelectE, .ZBBSelectE, .BALUControlE, .BMUActiveE, .CZeroE,
     .StallM, .FlushM, .FWriteIntM, .FIntResM, .SrcAM, .WriteDataM, .FCvtIntW,

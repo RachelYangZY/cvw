@@ -21,6 +21,12 @@ module controller import cvw::*; #(parameter cvw_t P) (
   // Decode stage control signals
   input  logic        StallD, FlushD,          // Stall, flush Decode stage
   input  logic [31:0] InstrD,                  // Instruction in Decode stage
+  input  logic [31:0] InstrF,                  // X10: Fetch instr for pair detect
+  input  logic        CompressedF,             // X10: Fetch compressed?
+  input  logic        NextWordSameLineF,       // X10: I$ PC+4 in-line
+  output logic        DualIssueD,              // X10: pair legal this cycle
+  output logic        DualIssueE,              // X10: pair in Execute
+  output logic [4:0]  MacRs1D, MacRs2D,        // X10: MAC sources when pairing
   input  logic [1:0]  STATUS_FS,               // is FPU enabled?
   input  logic [3:0]  ENVCFG_CBE,              // Cache block operation enables
   output logic [2:0]  ImmSrcD,                 // Type of immediate extension
@@ -269,6 +275,23 @@ module controller import cvw::*; #(parameter cvw_t P) (
   logic [4:0] Rs1M, Rs1W;                      // pointer register, pipelined to Writeback
   assign LdPiD = P.LDPI_SUPPORTED & (OpD == 7'b0101011) & (Funct3D == 3'b011);
 
+  // X10 limited dual-issue
+  logic [3:0] MacAccIdxD;
+  logic [3:0] MacAccIdxE;
+  if (P.DUAL_ISSUE_SUPPORTED) begin : dual
+    dualissue #(P) dualissue(.LdPiD, .InstrD, .InstrF, .CompressedF, .NextWordSameLine(NextWordSameLineF),
+                             .DualIssueD, .MacRs1D, .MacRs2D, .MacAccIdxD);
+    flopenrc #(1) DualEReg(clk, reset, FlushE, ~StallE, DualIssueD & ~StallD & ~FlushD, DualIssueE);
+    flopenrc #(4) MacAccEReg(clk, reset, FlushE, ~StallE, MacAccIdxD, MacAccIdxE);
+  end else begin : nodual
+    assign DualIssueD = 1'b0;
+    assign DualIssueE = 1'b0;
+    assign {MacRs1D, MacRs2D} = '0;
+    assign MacAccIdxD = '0;
+    assign MacAccIdxE = '0;
+  end
+
+
   // Main Instruction Decoder
   /* verilator lint_off CASEINCOMPLETE */
   always_comb begin
@@ -465,8 +488,11 @@ module controller import cvw::*; #(parameter cvw_t P) (
   flopenrc #(48) controlregE(clk, reset, FlushE, ~StallE,
                              {LdPiD, XReqD, XQMac8D, ALUSelectD, RegWriteD, ResultSrcD, MemRWD, JumpD, BranchD, ALUSrcAD, ALUSrcBD, ALUResultSrcD, CSRReadD, CSRWriteD, PrivilegedD, Funct3D, Funct7D, W64D, BUW64D, SubArithD, MDUD, AtomicD, InvalidateICacheD, FlushDCacheD, FenceD, CMOpD, IFUPrefetchD, LSUPrefetchD, CZeroD, InstrValidD},
                              {LdPiE, XReqE, XQMac8E, ALUSelectE, IEURegWriteE, ResultSrcE, MemRWE, JumpE, BranchE, ALUSrcAE, ALUSrcBE, ALUResultSrcE, CSRReadE, CSRWriteE, PrivilegedE, Funct3E, Funct7E, W64E, UW64E, SubArithE, MDUE, AtomicE, InvalidateICacheE, FlushDCacheE, FenceE, CMOpE, IFUPrefetchE, LSUPrefetchE, CZeroE, InstrValidE});
-  flopenrc #(2)  XAccEReg(clk, reset, FlushE, ~StallE, {XQMaccD, XQMrdD}, {XQMaccE, XQMrdE});
-  assign AccIdxE = XQMrdE ? Rs1E[3:0] : RdE[3:0];
+  logic XQMaccE_solo, XQMrdE_i;
+  flopenrc #(2)  XAccEReg(clk, reset, FlushE, ~StallE, {XQMaccD, XQMrdD}, {XQMaccE_solo, XQMrdE_i});
+  assign XQMaccE = XQMaccE_solo | DualIssueE;
+  assign XQMrdE  = XQMrdE_i;
+  assign AccIdxE = XQMrdE ? Rs1E[3:0] : (DualIssueE ? MacAccIdxE : RdE[3:0]);
   flopenrc #(5)  Rs1EReg(clk, reset, FlushE, ~StallE, Rs1D, Rs1E);
   flopenrc #(5)  Rs2EReg(clk, reset, FlushE, ~StallE, Rs2D, Rs2E);
   flopenrc #(5)  RdEReg(clk, reset, FlushE, ~StallE, RdD, RdE);
@@ -532,7 +558,8 @@ module controller import cvw::*; #(parameter cvw_t P) (
 
   // Stall on dependent operations that finish in Mem Stage and can't bypass in time
   // Structural hazard causes stall if any of these events occur
-  assign MatchDE = ((Rs1D == RdE) | (Rs2D == RdE)) & (RdE != 5'b0); // Decode-stage instruction source depends on result from execute stage instruction
+  assign MatchDE = ((Rs1D == RdE) | (Rs2D == RdE) |
+                   (DualIssueD & ((MacRs1D == RdE) | (MacRs2D == RdE)))) & (RdE != 5'b0);
   assign LoadStallD = (MemReadE | SCE) & MatchDE;
   assign StoreStallD = MemRWD[1] & MemRWE[0];   // Store or AMO followed by load or AMO
   assign CSRRdStallD = CSRReadE & MatchDE;

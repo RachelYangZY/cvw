@@ -377,7 +377,9 @@ module ifu import cvw::*; #(parameter cvw_t P) (
     assign CompressedF2 = InstrRawF2[1:0] != 2'b11;
     // v1: require the stuffed follower to be 32-bit so PC resumes at PCF+8 and CompressedD stays 0.
     // (Still allow RVC elsewhere; a compressed follower just suppresses this pair.)
-    assign NextWordSameLineF = ICachePeekValid & ICacheNextSameLine &
+    // Also require PCF[1]==0: halfword-aligned 32-bit xqmacc dual-issue still corrupts the
+    // fetch stream (spill/PCSeq interaction); v1 only pairs when the xqmacc is 4-byte aligned.
+    assign NextWordSameLineF = ICachePeekValid & ICacheNextSameLine & ~PCF[1] &
                                (InstrRawF2[1:0] == 2'b11);
     assign DualIssuePCNext = PCF + 'd8;
     assign PCDNext = DualIssueTake ? (PCF + 'd4) : PCF;

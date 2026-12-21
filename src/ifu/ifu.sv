@@ -368,12 +368,16 @@ module ifu import cvw::*; #(parameter cvw_t P) (
   assign PostSpillInstrRawFOut = PostSpillInstrRawF;
   assign CompressedFOut = CompressedF;
   if (P.DUAL_ISSUE_SUPPORTED & P.ICACHE_SUPPORTED) begin : dualfetch
+    // Gate the peek on a settled I$ hit: during a miss ReadDataWordNext is X and must not
+    // leak into DualIssueD / InstrRawD / PCD via X-valued mux selects.
+    logic ICachePeekValid;
+    assign ICachePeekValid = CacheableF & ~ICacheStallF & ~SelSpillNextF;
     assign DualIssueTake = DualIssueD & ~StallD & ~FlushD;
-    assign InstrRawF2 = CacheableF ? ICacheInstrF2 : 32'b0;
+    assign InstrRawF2 = ICachePeekValid ? ICacheInstrF2 : 32'b0;
     assign CompressedF2 = InstrRawF2[1:0] != 2'b11;
     // v1: require the stuffed follower to be 32-bit so PC resumes at PCF+8 and CompressedD stays 0.
     // (Still allow RVC elsewhere; a compressed follower just suppresses this pair.)
-    assign NextWordSameLineF = CacheableF & ICacheNextSameLine & ~SelSpillNextF &
+    assign NextWordSameLineF = ICachePeekValid & ICacheNextSameLine &
                                (InstrRawF2[1:0] == 2'b11);
     assign DualIssuePCNext = PCF + 'd8;
     assign PCDNext = DualIssueTake ? (PCF + 'd4) : PCF;

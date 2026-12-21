@@ -371,9 +371,11 @@ module ifu import cvw::*; #(parameter cvw_t P) (
     assign DualIssueTake = DualIssueD & ~StallD & ~FlushD;
     assign InstrRawF2 = CacheableF ? ICacheInstrF2 : 32'b0;
     assign CompressedF2 = InstrRawF2[1:0] != 2'b11;
-    assign NextWordSameLineF = CacheableF & ICacheNextSameLine & ~SelSpillNextF;
-    // After consuming xqmacc at PCF, Decode sees insn at PCF+4; Fetch resumes after that insn.
-    assign DualIssuePCNext = PCF + (CompressedF2 ? 'd6 : 'd8);
+    // v1: require the stuffed follower to be 32-bit so PC resumes at PCF+8 and CompressedD stays 0.
+    // (Still allow RVC elsewhere; a compressed follower just suppresses this pair.)
+    assign NextWordSameLineF = CacheableF & ICacheNextSameLine & ~SelSpillNextF &
+                               (InstrRawF2[1:0] == 2'b11);
+    assign DualIssuePCNext = PCF + 'd8;
     assign PCDNext = DualIssueTake ? (PCF + 'd4) : PCF;
   end else begin : nodualfetch
     assign DualIssueTake = 1'b0;
